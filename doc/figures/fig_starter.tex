@@ -1,0 +1,16 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\begin{document}
+\begin{tikzpicture}
+\begin{axis}[width=9cm,height=5.8cm,xlabel={angle from the horizontal $\theta$ (deg)},
+  ylabel={level relative to the exact spectrum (dB)},xmin=0,xmax=75,ymin=-12,ymax=2,grid=major,
+  legend style={font=\scriptsize,at={(0.03,0.03)},anchor=south west},every axis plot/.append style={thick},
+  domain=0:75,samples=100]
+  \addplot[black]{0};
+  \addplot[blue,dashed]{20*log10(exp(-0.5*sin(x)^2)*(1-sin(x)^2)^0.25)};
+  \addplot[red!80!black]{20*log10((1+1.02*sin(x)^2)*exp(-0.75*sin(x)^2)*(1-sin(x)^2)^0.25)};
+  \legend{exact / self-starter,Gaussian,Salomons}
+\end{axis}
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,27 @@
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing}
+\begin{document}
+\begin{tikzpicture}[>=Stealth]
+  % interface
+  \draw[very thick,blue!60!black] (-0.5,0) -- (7.5,0);
+  \node[blue!60!black,anchor=west] at (7.5,0) {$z=0$};
+  % nodes: z_{j-1}, z_j below ; z_{j+1}, z_{j+2} above
+  \foreach \x/\y/\l in {2/-2.6/{j-1}, 2/-1.0/{j}, 2/1.0/{j+1}, 2/2.6/{j+2}}
+     {\fill (\x,\y) circle (2.5pt); \node[left=4pt] at (\x,\y) {$z_{\l}$};}
+  \draw[gray] (2,-3) -- (2,3);
+  % distances
+  \draw[<->,red!70!black] (4,-2.6) -- (4,0) node[midway,right] {$d_{-1}$};
+  \draw[<->,red!70!black] (5.2,-1.0) -- (5.2,0) node[midway,right] {$d_{0}$};
+  \draw[<->,red!70!black] (4,0) -- (4,1.0) node[midway,right] {$d_{1}$};
+  \draw[<->,red!70!black] (5.2,0) -- (5.2,2.6) node[midway,right] {$d_{2}$};
+  \foreach \y in {-2.6,-1,1,2.6} \draw[dotted,gray] (2,\y) -- (4,\y);
+  % media
+  \node at (6.6,1.6) {$\rho_+,\ \varepsilon^+$};
+  \node at (6.6,-1.6) {$\rho_-,\ \varepsilon^-$};
+  % unknowns at the interface
+  \fill[blue!60!black] (2,0) circle (2.5pt);
+  \node[anchor=south west,align=left,font=\small] at (-0.3,0.15)
+     {$\psi,\ \psi_z^\pm,\ \psi_{zz}^\pm$};
+\end{tikzpicture}
+\end{document}

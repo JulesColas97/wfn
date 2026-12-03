@@ -1,0 +1,22 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.16}
+\begin{document}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.6cm},
+  width=7.4cm,height=6cm,xlabel={$X$},grid=major,
+  legend style={font=\scriptsize,at={(0.03,0.97)},anchor=north west,draw=none,fill=white,fill opacity=0.8,text opacity=1},
+  every axis plot/.append style={thick,restrict y to domain=-8:8,unbounded coords=jump}]
+\nextgroupplot[title={$\mathrm{Re}$},ylabel={$\sqrt{1+X}$},xmin=-10,xmax=5,ymin=-4,ymax=3]
+  \addplot[black] table[x=X,y=ex_re]{sqrt_pade.dat};
+  \addplot[blue,dashed] table[x=X,y=a0_re]{sqrt_pade.dat};
+  \addplot[red!80!black] table[x=X,y=a1_re]{sqrt_pade.dat};
+  \legend{exact,$\alpha=0$,$\alpha=\pi/4$}
+\nextgroupplot[title={$\mathrm{Im}$},xmin=-10,xmax=5,ymin=-1,ymax=4]
+  \addplot[black] table[x=X,y=ex_im]{sqrt_pade.dat};
+  \addplot[blue,dashed] table[x=X,y=a0_im]{sqrt_pade.dat};
+  \addplot[red!80!black] table[x=X,y=a1_im]{sqrt_pade.dat};
+\end{groupplot}
+\end{tikzpicture}
+\end{document}

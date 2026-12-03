@@ -1,0 +1,23 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.16}
+\begin{document}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.8cm},
+  width=7.4cm,height=6cm,xlabel={$X$},grid=major,xmin=-10,xmax=8,
+  legend style={font=\scriptsize,draw=none,fill=white,fill opacity=0.8,text opacity=1},
+  every axis plot/.append style={thick}]
+\nextgroupplot[title={modulus},ymode=log,ymin=1e-6,ymax=3,
+  ylabel={$|R(X)|$},legend pos=south east]
+  \addplot[black] table[x=X,y=ex_abs]{exp_pade.dat};
+  \addplot[blue,dashed] table[x=X,y=abs_0.00]{exp_pade.dat};
+  \addplot[red!80!black] table[x=X,y=abs_0.39]{exp_pade.dat};
+  \legend{exact,$\alpha=0$,$\alpha=\pi/8$}
+\nextgroupplot[title={error},ymode=log,ymin=1e-8,ymax=3,
+  ylabel={$|R(X)-e^{\mathrm{i}\sigma(\sqrt{1+X}-1)}|$}]
+  \addplot[blue,dashed] table[x=X,y=err_0.00]{exp_pade.dat};
+  \addplot[red!80!black] table[x=X,y=err_0.39]{exp_pade.dat};
+\end{groupplot}
+\end{tikzpicture}
+\end{document}

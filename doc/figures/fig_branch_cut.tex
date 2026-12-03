@@ -1,0 +1,27 @@
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{amsmath,amssymb}
+\usetikzlibrary{arrows.meta,calc}
+\begin{document}
+\begin{tikzpicture}[>=Stealth,scale=1.0]
+  % axes (complex X plane)
+  \draw[->,gray] (-5,0) -- (4,0) node[below left] {$\mathrm{Re}\,X$};
+  \draw[->,gray] (0,-3) -- (0,2.6) node[left] {$\mathrm{Im}\,X$};
+  % branch point
+  \coordinate (bp) at (-1,0);
+  % standard cut
+  \draw[very thick,blue!60!black] (bp) -- (-5,0);
+  % rotated cut
+  \draw[very thick,red!70!black,dashed] (bp) -- ($(bp)+(180+40:4.3)$);
+  \fill (bp) circle (2pt) node[above right] {$X=-1$};
+  % angle alpha
+  \draw[->] ($(bp)+(-1.3,0)$) arc (180:220:1.3);
+  \node at ($(bp)+(200:1.75)$) {$\alpha$};
+  % evanescent sample
+  \fill (-3,0) circle (1.6pt) node[above] {$X=-3$};
+  % labels
+  \node[blue!60!black,align=left,anchor=south west] at (-4.9,0.35) {cut of $\sqrt{1+X}$\\(real, $X<-1$)};
+  \node[red!70!black,align=left,anchor=north] at (-3.7,-2.9) {rotated cut\\$1+X\in-e^{\mathrm{i}\alpha}\mathbb{R}^+$};
+  % upper half plane note
+  \node[align=center,gray!50!black] at (2,1.6) {analytic\\region};
+\end{tikzpicture}
+\end{document}

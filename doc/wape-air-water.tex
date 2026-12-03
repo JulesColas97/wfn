@@ -1,0 +1,886 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\usepackage{listings}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[nameinlink]{cleveref}
+ 
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+        frame=single,framerule=0.3pt,backgroundcolor=\color{gray!6},
+        language=Python,showstringspaces=false}
+ 
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\ii}{\mathrm{i}}
+\newcommand{\kair}{k_{\mathrm{a}}}
+\newcommand{\kwat}{k_{\mathrm{w}}}
+\newcommand{\cair}{c_{\mathrm{a}}}
+\newcommand{\cwat}{c_{\mathrm{w}}}
+\newcommand{\rhoa}{\rho_{\mathrm{a}}}
+\newcommand{\rhow}{\rho_{\mathrm{w}}}
+\newcommand{\cR}{c_{\mathrm{ref}}}
+\newcommand{\code}[1]{\texttt{#1}}
+ 
+\title{Coupled air--water sound propagation with a rotated split-step Padé
+parabolic equation and an immersed air/water interface\\[4pt]
+\large Theory, implementation and validation of \code{pe\_sspade\_airwater.py}}
+\author{}
+\date{\today}
+ 
+\begin{document}
+\maketitle
+
+\section{Theory}
+
+\subsection{One way, 2D, parabolic wave equation}
+
+\paragraph{Cylindrical Helmholtz equation.} With the time convention $e^{-\ii\omega t}$,
+the pressure $\hat p(r,\theta,z)$ in a medium of sound speed $c(z)$ satisfies
+\begin{equation}
+\Big[\frac1r\frac{\partial}{\partial r}\Big(r\frac{\partial}{\partial r}\Big)
++\frac{\partial^2}{\partial z^2}+\frac{1}{r^2}\frac{\partial^2}{\partial\theta^2}
++k_0^2(1+\varepsilon)\Big]\hat p(r,\theta,z)=0,
+\qquad
+\varepsilon=\Big(\frac{c_0}{c(z)}\Big)^2-1,\quad n=\frac{c_0}{c(z)},
+\label{eq:helmholtz}
+\end{equation}
+where $c_0=\cR$ is a reference sound speed and $k_0=\omega/c_0$. In air, $c(z)$ is the
+\emph{effective} sound speed $c+U(z)$, an approximation valid for propagation close to
+the wind direction and $|U|\ll c$. A small loss can be included with a complex $c$.
+The density is piecewise constant, so $\rho\,\partial_z(\rho^{-1}\partial_z)=\partial_z^2$
+away from the interface; the density jump is imposed through the interface conditions
+(boundary conditions section) and not in the volume operator.
+
+\paragraph{Axisymmetry ($N\times2$D).} The medium does not depend on $\theta$ and the
+source lies on the axis, so $\partial_\theta^2\hat p=0$ and every azimuth is an
+independent $(r,z)$ problem. This neglects out-of-plane propagation (azimuthal
+refraction, lateral diffraction).
+
+\paragraph{Far-field approximation.} Setting $\hat q=\hat p\sqrt r$,
+\begin{equation}
+\Big[\frac{\partial^2}{\partial r^2}+\frac{1}{4r^2}+\frac{\partial^2}{\partial z^2}
++k_0^2(1+\varepsilon)\Big]\hat q(r,z)=0 .
+\end{equation}
+The term $1/4r^2$ is neglected (\textbf{approximation 1}, valid for $k_0r\gg1$).
+The near field is therefore not represented by the equation itself and is supplied by the
+self-starter.
+
+\paragraph{Factorisation.} Define $Q^2=1+\varepsilon+k_0^{-2}\partial_z^2=n^2+k_0^{-2}\partial_z^2$,
+i.e.\ $Q=\sqrt{1+X}$ with
+\begin{equation}
+X=\varepsilon+\frac{1}{k_0^2}\frac{\partial^2}{\partial z^2}.
+\label{eq:X}
+\end{equation}
+Then
+\begin{equation}
+\Big(\frac{\partial}{\partial r}+\ii k_0Q\Big)\Big(\frac{\partial}{\partial r}-\ii k_0Q\Big)\hat q=0 ,
+\end{equation}
+which reproduces the previous equation only if $Q$ commutes with $\partial_r$: the
+exact product contains the extra term $-\ii k_0(\partial_rQ)\hat q$. It is neglected
+(\textbf{approximation 2}), which is exact for a range-independent medium and otherwise
+requires slow range variations (a source of error in range-dependent media, in particular
+non-conservation of energy).
+
+\paragraph{One-way equation.} The two factors describe waves travelling in $+r$ and $-r$.
+Keeping only the outgoing one (\textbf{approximation 3}: no backscattering),
+\begin{equation}
+\Big(\frac{\partial}{\partial r}-\ii k_0\sqrt{1+X}\Big)\hat q(r,z)=0 .
+\end{equation}
+Extracting the fast phase, $\hat q=\varphi(r,z)\,e^{\ii k_0r}$, gives
+\begin{equation}
+\Big(\frac{\partial}{\partial r}+\ii k_0(1-Q)\Big)\varphi=0
+\quad\Longleftrightarrow\quad
+\frac{\partial\varphi}{\partial r}=\ii k_0\big(\sqrt{1+X}-1\big)\varphi .
+\label{eq:oneway}
+\end{equation}
+Marching over a step $\Delta r$ with $X$ frozen (\textbf{approximation 4}),
+\begin{equation}
+\varphi(r+\Delta r)=\exp\!\big[\ii\sigma(\sqrt{1+X}-1)\big]\varphi(r),\qquad\sigma=k_0\Delta r .
+\end{equation}
+Up to here no approximation of the operator $\sqrt{1+X}$ itself has been made, and it
+is not directly computable because $X$ contains $\partial_z^2$. How to approximate
+$\sqrt{1+X}$ (or the exponential) is the subject of the next section.
+
+\subsection{Padé approximant}
+
+The operator $\sqrt{1+X}$ in \cref{eq:oneway} contains $\partial_z^2$ inside a square
+root and cannot be applied directly. Both routes described below replace it by a
+rational function of $X$ obtained from a Padé approximant \cite{BakerGraves1996}. For a
+function $f(Y)=\sum_kf_kY^k$, the $[m/m]$ approximant $P(Y)/Q(Y)$, with $\deg P=\deg Q=m$
+and $Q(0)=1$, is defined by $Q f-P=O(Y^{2m+1})$. Writing $Q=\sum_{l=0}^mq_lY^l$ with
+$q_0=1$, this gives the (Hankel) linear system for the denominator, then the numerator
+by direct summation,
+\begin{equation}
+\sum_{l=0}^{m}q_l\,f_{k-l}=0,\quad k=m+1,\dots,2m;\qquad
+p_k=\sum_{l=0}^{k}q_l\,f_{k-l},\quad k=0,\dots,m .
+\label{eq:pade-general}
+\end{equation}
+Since $X$ is a differential operator, a rational function of $X$ leads, after
+discretisation in $z$, to tridiagonal systems and not to a full matrix.
+
+\subsubsection{Rotated rational square roots approximant}
+
+\paragraph{Classical approximant.} The square root $\sqrt{1+X}$ has the explicit
+$[m/m]$ Padé approximant in sum form \cite{Bamberger1988,Milinazzo1997}
+\begin{equation}
+\sqrt{1+X}\simeq R_m(X)=1+\sum_{j=1}^{m}\frac{a_jX}{1+b_jX},\qquad
+a_j=\frac{2}{2m+1}\sin^2\frac{j\pi}{2m+1},\quad b_j=\cos^2\frac{j\pi}{2m+1}.
+\label{eq:bamberger}
+\end{equation}
+For $m=1$, $a_1=\tfrac23\sin^2\tfrac\pi3=\tfrac12$ and $b_1=\cos^2\tfrac\pi3=\tfrac14$:
+\begin{equation}
+R_1(X)=1+\frac{X/2}{1+X/4}=\frac{1+\frac34X}{1+\frac14X},
+\end{equation}
+which is Claerbout's approximation \cite{Claerbout1976}, the $[1/1]$ Padé approximant of
+$\sqrt{1+X}$ (the narrow-angle PE of Tappert \cite{Tappert1977} keeps only $X/2$).
+In \cref{eq:oneway}, $\partial_r\varphi=\ii k_0(R_1-1)\varphi$ becomes
+$(1+X/4)\,\partial_r\varphi=\ii k_0(X/2)\,\varphi$; both factors are functions of the same
+operator and commute. With \cref{eq:X} this reads
+\begin{equation}
+\Big(h_{10}+\frac{h_{12}}{k_0^2}\partial_z^2\Big)\partial_r\varphi
+=\ii k_0\Big(h_{20}+\frac{h_{22}}{k_0^2}\partial_z^2\Big)\varphi,\qquad
+h_{10}=1+\frac\varepsilon4,\ h_{12}=\frac14,\ h_{20}=\frac\varepsilon2,\ h_{22}=\frac12 ,
+\end{equation}
+a local PDE in $(r,z)$ without any square root. For general $m$, $R_m$ is a sum of
+$m$ such terms.
+
+\paragraph{Branch cut problem.} Let $z=\rho e^{\ii\theta}$. The square root
+$\sqrt z=\sqrt\rho\,e^{\ii\theta/2}$ is not single-valued, since $\theta\to\theta+2\pi$
+changes its sign, and a branch cut must be chosen. For $\sqrt{1+X}$ with real $X$ the
+cut lies on $X<-1$ (\cref{fig:branchcut}). There, $1+X<0$ and the exact root is purely
+imaginary, $\pm\ii\sqrt{|1+X|}$: these are the evanescent components, and the physical
+(outgoing) choice is the one that decays. All the poles of $R_m$ are real and lie on
+$X<-1$, on the cut: for these components $R_m$ is real, so that they are neither damped
+nor correctly represented (\cref{fig:sqrt-pade}, $\alpha=0$). In the one-way equation,
+this means that evanescent modes, which should decay exponentially in range, propagate
+as if they were propagating waves with a wrong phase speed.
+
+\begin{figure}[t]
+\centering
+\includegraphics[height=5.2cm]{figures/fig_branch_cut.pdf}
+\caption{Complex $X$ plane. Blue: branch cut of $\sqrt{1+X}$ (and location of the poles
+of the classical Padé approximant). Red, dashed: cut rotated by an angle $\alpha$.}
+\label{fig:branchcut}
+\end{figure}
+
+\paragraph{Rotation of the branch cut.} Following Milinazzo et al.\ \cite{Milinazzo1997}
+(the idea of the rotated PE originates from Collins \cite{Collins1990}), write
+\begin{equation}
+\sqrt{1+X}=e^{\ii\alpha/2}\sqrt{1+Y},\qquad Y=e^{-\ii\alpha}(1+X)-1 ,
+\label{eq:rotation}
+\end{equation}
+so that the Padé approximant \cref{eq:bamberger}, which is accurate around $Y=0$, is
+applied to $\sqrt{1+Y}$:
+\begin{equation}
+\sqrt{1+X}\simeq R_{\alpha,m}(X)=e^{\ii\alpha/2}\Big[1+\sum_{j=1}^m
+\frac{a_j\,[(1+X)e^{-\ii\alpha}-1]}{1+b_j\,[(1+X)e^{-\ii\alpha}-1]}\Big].
+\end{equation}
+Its cut is $1+X\in-e^{\ii\alpha}\mathbb R^+$, rotated by $\alpha$ into the complex plane
+(\cref{fig:branchcut}). The same approximant can be written in the original variable,
+\begin{equation}
+R_{\alpha,m}(X)=C_0+\sum_{j=1}^{m}\frac{A_jX}{1+B_jX},
+\label{eq:milinazzo}
+\end{equation}
+with $D_j=1+b_j(e^{-\ii\alpha}-1)$ and
+\begin{equation}
+A_j=\frac{a_je^{-\ii\alpha/2}}{D_j^2},\qquad B_j=\frac{b_je^{-\ii\alpha}}{D_j},\qquad
+C_0=e^{\ii\alpha/2}\Big[1+\sum_{j=1}^{m}\frac{a_j(e^{-\ii\alpha}-1)}{D_j}\Big].
+\label{eq:milinazzo-coef}
+\end{equation}
+For $\alpha=0$, $C_0=1$, $A_j=a_j$, $B_j=b_j$. For $\alpha\neq0$, $C_0\neq1$ and
+the coefficients are complex. With the convention $e^{-\ii\omega t}$ and
+$\hat q=\varphi\,e^{+\ii k_0r}$ used here, $\alpha>0$ puts the cut in the lower
+half-plane: the approximant tends to $+\ii\sqrt{|1+X|}$ for $X<-1$, so evanescent
+components are damped, and it is analytic in the upper half-plane, where losses and the
+PML move the spectrum of $X$. With $\alpha<0$ the opposite branch is selected and
+evanescent components grow.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_sqrt_pade.pdf}
+\caption{$[8/8]$ Padé approximants of $\sqrt{1+X}$ for real $X$, unrotated ($\alpha=0$)
+and rotated by $\alpha=\pi/4$ (\cref{eq:milinazzo}). The unrotated approximant has no
+imaginary part and diverges at its poles for $X<-1$.}
+\label{fig:sqrt-pade}
+\end{figure}
+
+\paragraph{Accuracy.} The rotated approximant is not exact and it is a compromise:
+$R_{\alpha,m}$ converges to $\sqrt{1+X}$ with $m$ for $X$ away from its cut, but the
+accuracy for propagating components ($X>-1$) degrades slightly when $\alpha$ increases
+(\textbf{approximation 5}, finite order $m$ and rotation angle $\alpha$). The error is
+independent of $\Delta r$ and of the depth grid: it is an error on the propagation angle.
+Typical values are $\alpha\simeq\pi/8$ to $\pi/4$.
+
+\subsubsection{Rotated exponential approximant}
+
+\paragraph{From the square root to the propagator.} Whatever the approximation of
+$\sqrt{1+X}$, the range integration of \cref{eq:oneway} requires the exponential
+\begin{equation}
+\varphi(r+\Delta r)=\exp\!\big[\ii\sigma(\sqrt{1+X}-1)\big]\varphi(r),\qquad \sigma=k_0\Delta r,
+\end{equation}
+and two strategies exist:
+\begin{enumerate}
+\item \emph{Square root first.} Replace $\sqrt{1+X}$ by $R_{\alpha,m}$
+(\cref{eq:milinazzo}) and integrate in range with the Crank--Nicolson scheme, i.e.\ the
+$[1/1]$ Padé approximant of the exponential, $e^{w}\simeq(1+w/2)/(1-w/2)$
+\cite{GilbertWhite1989,Salomons2001}. This introduces a second approximation, with an
+error of order $(\sigma g)^3/12$ per step, which forces $\Delta r$ to be a small
+fraction of the wavelength, and requires the product of $m$ tridiagonal factors obtained
+from the roots of the numerator and denominator polynomials after multiplication by
+$\prod_j(1+B_jX)$.
+\item \emph{Exponential directly (split-step Padé).} Approximate the whole propagator by
+a rational function of $X$ \cite{Collins1993,Avilov1995}. There is no Crank--Nicolson
+error, so $\Delta r$ can be of the order of a wavelength; the price is that
+the coefficients have no closed form and require the solution of a Hankel system. The
+rotation of the branch cut is kept in this approach by working with the variable
+$Y$ of \cref{eq:rotation}. This is the approach retained here.
+\end{enumerate}
+
+\paragraph{Step 1: Taylor series.} With $\sqrt{1+X}=e^{\ii\alpha/2}\sqrt{1+Y}$ the
+propagator is a function of $Y$,
+\begin{equation}
+g(Y)=\exp\big[u(Y)\big],\qquad
+u(Y)=\ii\sigma\big(e^{\ii\alpha/2}\sqrt{1+Y}-1\big)=\sum_{k\ge0}u_kY^k,
+\end{equation}
+with, from the binomial series of $\sqrt{1+Y}$,
+\begin{equation}
+u_0=\ii\sigma\big(e^{\ii\alpha/2}-1\big),\qquad
+u_k=\ii\sigma\,e^{\ii\alpha/2}\binom{1/2}{k},\quad k\ge1 .
+\end{equation}
+Writing $g=\sum_kg_kY^k$, the coefficients follow from $g'=u'g$. Identifying the
+coefficient of $Y^{k-1}$ in $\sum_k kg_kY^{k-1}=\big(\sum_l lu_lY^{l-1}\big)\big(\sum_n g_nY^n\big)$
+(with $n+l-1=k-1$) gives the recursion
+\begin{equation}
+g_0=e^{u_0},\qquad g_k=\frac1k\sum_{l=1}^{k}l\,u_l\,g_{k-l},\quad k=1,\dots,2m .
+\label{eq:exp-series}
+\end{equation}
+
+\paragraph{Step 2: Padé approximant.} \Cref{eq:pade-general} applied to $f_k=g_k$ gives
+$q_1,\dots,q_m$ (solving the $m\times m$ Hankel system, the only linear system needed)
+and $p_0,\dots,p_m$. This is the only step where numerical precision matters: the
+Hankel system is ill-conditioned when $m$ increases, and the coefficients can be computed in
+extended precision.
+
+\paragraph{Step 3: product form.} With $y_l$ and $y'_l$ the roots of $P$ and $Q$,
+\begin{equation}
+g(Y)\simeq p_0\prod_{j=1}^{m}\frac{1+a_jY}{1+b_jY},\qquad
+a_j=-\frac1{y_j},\quad b_j=-\frac1{y'_j} .
+\end{equation}
+Here $a_j,b_j$ are the new (complex) Padé coefficients of the exponential, which should not be
+confused with those of \cref{eq:bamberger}. The product form is used because each factor
+is a first-order rational function of $X$, hence a tridiagonal system.
+
+\paragraph{Step 4: back to $X$.} Replacing $Y=e^{-\ii\alpha}(1+X)-1$ in each factor,
+\begin{equation}
+\frac{1+a_jY}{1+b_jY}=\frac{A_{0j}+A_{1j}X}{B_{0j}+B_{1j}X},\quad
+\begin{aligned}
+A_{0j}&=1+a_j(e^{-\ii\alpha}-1),& A_{1j}&=a_je^{-\ii\alpha},\\
+B_{0j}&=1+b_j(e^{-\ii\alpha}-1),& B_{1j}&=b_je^{-\ii\alpha},
+\end{aligned}
+\label{eq:factors}
+\end{equation}
+and $h_0=p_0$, so that
+\begin{equation}
+\exp\!\big[\ii\sigma(\sqrt{1+X}-1)\big]\simeq h_0\prod_{j=1}^{m}\frac{A_{0j}+A_{1j}X}{B_{0j}+B_{1j}X}.
+\label{eq:ssp}
+\end{equation}
+For $m=1$ and $\alpha=0$ this is the $[1/1]$ Padé approximant of the exponential
+in $X$, which is the Crank--Nicolson Claerbout scheme.
+
+\paragraph{Why the rotation stabilises.} Without rotation, the rational function has
+unit modulus on $X<-1$ and evanescent components are not damped, while the exact
+propagator has modulus $e^{-\sigma\sqrt{|1+X|}}\ll1$ (\cref{fig:exp-pade}). With
+$\alpha>0$ the approximant is damped there, at the cost of a slightly larger error for
+propagating components close to grazing incidence.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_exp_pade.pdf}
+\caption{Split-step Padé approximant ($m=10$, $\sigma=\pi$, i.e.\ $\Delta r=\lambda_0/2$)
+of $\exp[\ii\sigma(\sqrt{1+X}-1)]$ for real $X$. Left: modulus; right: absolute error.}
+\label{fig:exp-pade}
+\end{figure}
+
+\paragraph{Matrix formulation.} On the grid $z_j=z_0+j\Delta z$,
+$\partial_z^2\to(\varphi_{j-1}-2\varphi_j+\varphi_{j+1})/\Delta z^2$ inside each medium
+(second-order finite differences), so that $X$ becomes the tridiagonal matrix
+$\mathsf X$,
+\begin{equation}
+\mathsf X_{j,j\pm1}=\frac{1}{k_0^2\Delta z^2},\qquad
+\mathsf X_{jj}=\varepsilon_j-\frac{2}{k_0^2\Delta z^2}.
+\end{equation}
+Some rows are modified: the top (PML), the two rows adjacent to the interface, and the
+bottom (impedance or PML), see the boundary conditions section. One range step is then
+\begin{equation}
+\text{for }j=1,\dots,m:\ \ \big(B_{0j}\mathsf I+B_{1j}\mathsf X\big)\bm\varphi\leftarrow
+\big(A_{0j}\mathsf I+A_{1j}\mathsf X\big)\bm\varphi;\qquad \bm\varphi\leftarrow h_0\bm\varphi ,
+\end{equation}
+that is, $m$ tridiagonal products and $m$ tridiagonal solves (Thomas algorithm), each of
+cost $O(N_z)$. The two sources of approximation are therefore the finite order $m$
+(and the rotation) of the Padé approximant, and the depth discretisation; there is no
+approximation in range other than the freezing of $X$ over $\Delta r$.
+
+\subsection{Boundary conditions}
+
+The domain is the strip $-H<z<z_{\max}$ (\cref{fig:domain}) discretised with the grid
+of the previous section. A PML closes the top of the domain, the bottom is closed by an
+impedance condition (or a PML), and the air/water interface at $z=0$ is handled
+by an immersed interface method. Only the rows of the matrix $\mathsf X$ close to these
+boundaries differ from the regular stencil.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.7\linewidth]{figures/fig_domain.pdf}
+\caption{Computational domain and boundary treatments.}
+\label{fig:domain}
+\end{figure}
+
+\subsubsection{PML}
+The top of the domain must absorb the upgoing waves without reflection. We use a
+perfectly matched layer \cite{Berenger1994,ChewWeedon1994} (see \cite{LuZhu2007} for its
+use in waveguides), which is a complex stretching of the vertical coordinate,
+$\partial_z\to s^{-1}\partial_z$, with
+\begin{equation}
+s(z)=1+\frac{\ii\sigma(z)}{\omega},\qquad
+\sigma(z)=\sigma_{\max}\Big(\frac{z-z_p}{D}\Big)^{n}\ \ (z>z_p),\quad \sigma=0\ \ (z\le z_p),
+\end{equation}
+where $z_p$ is the start of the layer and $D$ its thickness. Applied twice,
+\begin{equation}
+\frac{\partial^2}{\partial z^2}\ \longrightarrow\
+\frac1s\frac{\partial}{\partial z}\Big(\frac1s\frac{\partial}{\partial z}\Big)
+=\frac{1}{s^2}\frac{\partial^2}{\partial z^2}-\frac{\ii\sigma'}{\omega\,s^3}\frac{\partial}{\partial z}.
+\end{equation}
+In the layer, an outgoing wave $e^{\ii k_zz}$ becomes $e^{\ii k_zz}e^{-k_z\int\sigma/\omega}$
+and decays, while at $\sigma=0$ the continuity of $s$ (and of $\sigma$ if $n>0$) avoids any
+reflection. Only the matrix coefficients inside the layer are modified: with
+$k_0s=k_0+\ii\sigma/c_0$ and a centred difference for $\partial_z$,
+\begin{equation}
+\mathsf X_{j,j\mp1}=\frac{1}{(k_0+\ii\sigma_j/c_0)^2}
+\Big(\frac{1}{\Delta z^2}\pm\frac{\ii\sigma'_j}{2\Delta z\,(\omega+\ii\sigma_j)}\Big),\qquad
+\mathsf X_{jj}=\varepsilon_j-\frac{2}{(k_0+\ii\sigma_j/c_0)^2\Delta z^2},
+\end{equation}
+and $\varphi=0$ is imposed on the last node. The layer is perfectly matched only in the
+continuous problem: after discretisation, and after the parabolic approximation, a small
+reflection remains, which is reduced by a smooth profile (\textbf{approximation 6}).
+The same stretching can be used at the bottom of the domain instead of an impedance
+condition.
+
+\subsubsection{Impedance}
+At the seabed $z=-H$ a locally reacting impedance $Z_s$ is imposed, relating the pressure
+to the normal velocity (normal pointing downwards, into the seabed). With the convention
+$e^{-\ii\omega t}$, the vertical velocity is $v_z=(\ii\omega\rho)^{-1}\partial_zp$ and
+$p=Z_s(-v_z)$, hence
+\begin{equation}
+\frac{\partial p}{\partial z}+\frac{\ii\omega\rho_w}{Z_s}\,p=0
+\quad\Longleftrightarrow\quad
+\frac{\partial p}{\partial z}+\ii k_w\beta\,p=0,\qquad \beta=\frac{\rho_wc_w}{Z_s},
+\label{eq:seabed}
+\end{equation}
+where $k_w=\omega/c_w$ and $\beta=0$ for a rigid seabed. Since the prefactor
+$e^{\ii k_0r}/\sqrt r$ does not depend on $z$, the same condition holds for $\varphi$.
+It is a local condition, so that $Z_s$ does not depend on the angle of incidence and is
+usually taken as the normal-incidence value $Z_s=\rho_{sb}c_{sb}$ (\textbf{approximation 7}:
+locally reacting seabed, no wave propagating in the sediment).
+
+The condition is discretised with a ghost node $\varphi_{-1}$. A centred difference at the
+first node $z_0=-H$ gives
+$(\varphi_1-\varphi_{-1})/2\Delta z+\ii k_w\beta\varphi_0=0$, i.e.
+$\varphi_{-1}=\varphi_1+2\ii k_w\beta\Delta z\,\varphi_0$. Eliminating $\varphi_{-1}$ from
+the first row of $\mathsf X$,
+\begin{equation}
+\mathsf X_{01}\leftarrow\mathsf X_{01}+\mathsf X_{0,-1},\qquad
+\mathsf X_{00}\leftarrow\mathsf X_{00}+2\ii k_w\beta\Delta z\,\mathsf X_{0,-1}.
+\end{equation}
+
+\subsubsection{Immersed Interface - Flat}
+
+\paragraph{Principle.} A stair-step representation of the interface does not conserve
+energy \cite{CollinsWestwood1991}. The immersed interface method (IIM)
+\cite{LeVeque1994,Li1997} keeps the Cartesian grid but modifies the finite-difference
+stencil at the nodes next to the interface so that the discrete solution satisfies the
+jump conditions. It was formulated for the parabolic equation by Sabatini and Cristini
+\cite{Sabatini2018,Sabatini2018WA}, for a fluid/fluid interface $z=\xi(r)$; for an
+interface lying on a grid line it reduces to the implicit finite-difference scheme of
+Lee and McDaniel \cite{LeeMcDaniel1988}. Here the interface is flat ($\xi_r=0$) and
+located at $z=0$, anywhere between two nodes, $z_j\le0<z_{j+1}$; we write $[f]=f^+-f^-$
+with $+$ for air ($z>0$) and $-$ for water.
+
+\paragraph{Jump conditions.} Pressure and normal velocity are continuous,
+\begin{equation}
+[p]=0,\qquad \Big[\frac1\rho\frac{\partial p}{\partial z}\Big]=0 .
+\end{equation}
+Since $p=\varphi\,e^{\ii k_0r}/\sqrt r$ with a prefactor independent of $z$ and of the
+medium, the same conditions hold for $\varphi$:
+\begin{equation}
+[\varphi]=0,\qquad \Big[\frac{\varphi_z}{\rho}\Big]=0 .
+\label{eq:jump12}
+\end{equation}
+They are not enough: the stencil at the irregular nodes involves $\varphi_{zz}$, which
+is discontinuous. The jump of $\varphi_{zz}$ follows from the field equation on both sides.
+For the envelope, $\varphi_{zz}+\varphi_{rr}+2\ii k_0\varphi_r+k_0^2\varepsilon\varphi
++\varphi/4r^2=0$. Along a flat interface $\varphi$ is continuous for every $r$, hence so
+are $\varphi_r$ and $\varphi_{rr}$ (and $\varphi/4r^2$), and subtracting the two sides gives
+\begin{equation}
+[\varphi_{zz}]=\varphi_{zz}^+-\varphi_{zz}^-=k_0^2\,(\varepsilon^--\varepsilon^+)\,\varphi .
+\label{eq:jump3}
+\end{equation}
+This is also what the general conditions of Sabatini and Cristini give for $\xi_r=0$, where
+the terms in $[\varphi_{r}]$, $[\varphi_{rr}]$ vanish. \Cref{eq:jump3} is the equivalent of
+the PE for the third condition of the Helmholtz problem; it does not depend on the
+Padé approximant, so the same operator $\mathsf X$ can be used in every factor of
+\cref{eq:ssp}.
+
+\paragraph{Modified stencils.} Let $d_m=z_{j+m}$ be the (signed) distance from the
+interface to node $j+m$ (\cref{fig:iim}) and
+$\bm u=(\varphi,\varphi_z^-,\varphi_z^+,\varphi_{zz}^-,\varphi_{zz}^+)^T$ the unknowns at
+the interface. Taylor expansions of the nodes in water ($m=-1,0$) from the water side and
+of node $j+1$ from the air side,
+\begin{equation}
+\varphi_{j+m}=\varphi+d_m\varphi_z^{\mp}+\tfrac12d_m^2\varphi_{zz}^{\mp}+O(d_m^3),
+\end{equation}
+together with the jump conditions \cref{eq:jump12,eq:jump3} give the linear system
+\begin{equation}
+\underbrace{\begin{pmatrix}
+0 & 1/\rho_- & -1/\rho_+ & 0 & 0\\
+-J & 0 & 0 & -1 & 1\\
+1 & d_{-1} & 0 & d_{-1}^2/2 & 0\\
+1 & d_{0} & 0 & d_{0}^2/2 & 0\\
+1 & 0 & d_{1} & 0 & d_{1}^2/2
+\end{pmatrix}}_{M^-}\bm u=
+\begin{pmatrix}0\\0\\ \varphi_{j-1}\\ \varphi_j\\ \varphi_{j+1}\end{pmatrix},\qquad
+J=k_0^2(\varepsilon^--\varepsilon^+).
+\label{eq:iim-system}
+\end{equation}
+Inverting it, the fourth component of $\bm u$ gives $\varphi_{zz}^-$ as a linear
+combination of the three nodal values,
+\begin{equation}
+\varphi_{zz,j}\simeq\varphi_{zz}^-=\sum_{m=-1}^{1}c_m\,\varphi_{j+m}
+\end{equation}
+(\textbf{approximation 8}: the second derivative at node $j$ is replaced by its limit at
+the interface, an $O(\Delta z)$ error). Node $j+1$ (air side) is treated in the same way,
+with $\varphi_j$ (expanded from water) and $\varphi_{j+1},\varphi_{j+2}$ (expanded from
+air), the system $M^+$ with rows $(1,d_0,0,d_0^2/2,0)$, $(1,0,d_1,0,d_1^2/2)$,
+$(1,0,d_2,0,d_2^2/2)$ and right-hand side
+$(0,0,\varphi_j,\varphi_{j+1},\varphi_{j+2})$, and the fifth component $\varphi_{zz}^+$ is
+used. The two modified rows of $\mathsf X$ are then
+\begin{equation}
+\mathsf X_{j,j+m}=\frac{c_m}{k_0^2}+\varepsilon_j\,\delta_{m0},
+\end{equation}
+and the same for row $j+1$ with its own coefficients.
+
+\begin{figure}[t]
+\centering
+\includegraphics[height=6cm]{figures/fig_iim_flat.pdf}
+\caption{Flat immersed interface: nodes $z_{j-1},z_j$ in water and $z_{j+1},z_{j+2}$ in
+air, and signed distances $d_m=z_{j+m}$ to the interface.}
+\label{fig:iim}
+\end{figure}
+
+\paragraph{Properties.} Without contrast ($\rho_-=\rho_+$, $J=0$) the stencil is
+$(1,-2,1)/\Delta z^2$ for any position of the interface in the cell (checked
+numerically). The local truncation error is $O(\Delta z)$ at the two irregular nodes, which
+does not degrade the global second-order accuracy \cite{Li1997,Sabatini2018}. The
+stencil depends on range only through $J$, i.e.\ if $\varepsilon^\pm$ vary with range
+(turbulence), in which case it is recomputed at each range step.
+
+\subsubsection{Immersed Interface - irregular}\label{sec:iim-wavy}
+
+The interface is now a given function $z=\xi(r)$ (for instance a frozen wave profile),
+with slope $\xi_r$ and curvature $\xi_{rr}$ computed from a cubic spline. The nodes with
+$z\le\xi(r)$ belong to water and the others to air. The jump conditions of the flat case
+are modified, and a correction is needed when the interface crosses a grid node between
+two range steps. The derivation adapts Sabatini and Cristini \cite{Sabatini2018}. They use
+the explicit right-hand side of the standard PE to express $\varphi_r^\pm$ on each side of
+the interface; the split-step Padé propagator has no such local expression, so the range
+derivative is expressed as a derivative \emph{along the interface}.
+
+\paragraph{Normal-velocity condition.} The unit normal to the interface is
+$\bm n=(-\xi_r,1)/\sqrt{1+\xi_r^2}$, so that
+\begin{equation}
+[p]=0,\qquad \Big[\frac1\rho\frac{\partial p}{\partial n}\Big]=0,\qquad
+\sqrt{1+\xi_r^2}\,\frac{\partial p}{\partial n}=p_z-\xi_rp_r .
+\end{equation}
+Let $p_\Gamma(r)=p(r,\xi(r))$ be the pressure on the interface. Since $[p]=0$ for all $r$,
+its derivative along the interface is the same on both sides,
+\begin{equation}
+\frac{\dd p_\Gamma}{\dd r}=p_r+\xi_rp_z ,
+\end{equation}
+and eliminating $p_r$, $p_z-\xi_rp_r=(1+\xi_r^2)p_z-\xi_r\,\dd p_\Gamma/\dd r$. The only
+non-local quantity left is $\dd p_\Gamma/\dd r$, a single function of $r$ continuous across
+the interface. We write it $\dd p_\Gamma/\dd r=\ii k_G\,p_\Gamma$, where $k_G$ is the
+horizontal wavenumber of the field along the interface (\textbf{approximation 9}: a single
+local wavenumber for the interface pressure). For the envelope, $p=\varphi\,e^{\ii k_0r}/\sqrt r$
+with the $1/2r$ term neglected, this gives
+\begin{equation}
+\frac{1}{\rho_+}\Big[(1+\xi_r^2)\varphi_z^+-\ii k_G\xi_r\,\varphi\Big]
+=\frac{1}{\rho_-}\Big[(1+\xi_r^2)\varphi_z^--\ii k_G\xi_r\,\varphi\Big].
+\label{eq:wavy-normal}
+\end{equation}
+For $k_G=k_0$ and $\xi_r^2$ neglected (slowly varying slope), this is the parabolised
+condition $[\rho^{-1}(\varphi_z-\ii k_0\xi_r\varphi)]=0$ of Godin
+\cite{Godin1999} used in \cite{Sabatini2018}. The distinction between $k_G$ and $k_0$ is
+important: $k_0=\omega/c_0$ is an effective wavenumber, placed between $k_{\mathrm{a}}$
+and $k_{\mathrm{w}}$ by the choice of $c_0$, whereas $k_G$ is the physical wavenumber of
+the field at the surface, which for a grazing airborne field is close to $k_{\mathrm{a}}$.
+
+\paragraph{Second-derivative condition.} The equivalent of \cref{eq:jump3} is obtained
+from the field equation on each side,
+$\varphi_{zz}+\varphi_{rr}+2\ii k_0\varphi_r+k_0^2\varepsilon\varphi=0$, hence
+\begin{equation}
+[\varphi_{zz}]=k_0^2(\varepsilon^--\varepsilon^+)\varphi-[\varphi_{rr}]-2\ii k_0[\varphi_r].
+\end{equation}
+For a flat interface the last two terms vanish. Here they follow from the continuity of
+$\varphi$ along $z=\xi(r)$: differentiating $[\varphi(r,\xi(r))]=0$ once and twice,
+\begin{align}
+[\varphi_r]&=-\xi_r[\varphi_z],\\
+[\varphi_{rr}]&=-2\xi_r[\varphi_{rz}]-\xi_{rr}[\varphi_z]-\xi_r^2[\varphi_{zz}],
+\end{align}
+and differentiating $[\varphi_z]$ along the interface,
+$[\varphi_{rz}]=\dd[\varphi_z]/\dd r-\xi_r[\varphi_{zz}]$. With the same wavenumber as
+above, $p\propto e^{\ii k_Gr}$ gives $\varphi_r=\ii(k_G-k_0)\varphi$, so that
+$\dd[\varphi_z]/\dd r\simeq\ii(k_G-k_0)[\varphi_z]$ (again approximation 9). Collecting
+the terms in $[\varphi_{zz}]$,
+\begin{equation}
+(1+\xi_r^2)\,[\varphi_{zz}]=k_0^2(\varepsilon^--\varepsilon^+)\,\varphi
++\big(2\ii k_G\xi_r+\xi_{rr}\big)[\varphi_z].
+\label{eq:wavy-zz}
+\end{equation}
+For a slowly varying slope, $1+\xi_r^2\simeq1$ and $\xi_{rr}\simeq0$, and with $k_G=k_0$,
+\begin{equation}
+[\varphi_{zz}]=k_0^2(\varepsilon^--\varepsilon^+)\varphi+2\ii k_0\xi_r[\varphi_z],
+\end{equation}
+which is what Eqs.~(5)--(6) of \cite{Sabatini2018} give. For $\xi_r=\xi_{rr}=0$, it is the
+flat condition \cref{eq:jump3}.
+
+\paragraph{Local system.} The two conditions \cref{eq:wavy-normal,eq:wavy-zz} and the three
+Taylor expansions give a system similar to \cref{eq:iim-system}, for the same unknowns
+$\bm u$ and for nodes $j$ and $j+1$. With $s=1+\xi_r^2$, $g=2\ii k_G\xi_r+\xi_{rr}$,
+$J=k_0^2(\varepsilon^--\varepsilon^+)$ and $d_m=z_{j+m}-\xi$,
+\begin{equation}
+\begin{pmatrix}
+\ii k_G\xi_r\big(\frac1{\rho_+}-\frac1{\rho_-}\big) & s/\rho_- & -s/\rho_+ & 0 & 0\\
+-J & g & -g & -s & s\\
+1 & d_{-1} & 0 & d_{-1}^2/2 & 0\\
+1 & d_{0} & 0 & d_{0}^2/2 & 0\\
+1 & 0 & d_{1} & 0 & d_{1}^2/2
+\end{pmatrix}\bm u=
+\begin{pmatrix}0\\0\\ \varphi_{j-1}\\ \varphi_j\\ \varphi_{j+1}\end{pmatrix},
+\label{eq:iim-wavy-system}
+\end{equation}
+and similarly at node $j+1$ with the nodes $j,j+1,j+2$. The two rows of $\mathsf X$ are built
+as in the flat case, but at every range step with the local $\xi$, $\xi_r$, $\xi_{rr}$,
+$\varepsilon^\pm$ and $k_G$, so that each Padé factor remains tridiagonal. The wind profile is
+measured from the local surface, $U=U_{\mathrm{ref}}((z-\xi)/z_{\mathrm{ref}})^{\alpha}$.
+
+\paragraph{Choice of $k_G$ and interface position.} $k_G$ is usually chosen as
+$k_{\mathrm{a}}$, appropriate for an airborne source at long range where the grazing air
+field dominates the surface pressure. It can also be estimated during the marching from the
+interface value $\varphi_\Gamma$ (first component of $\bm u$) at the two previous steps,
+$k_G=k_0-\ii\,\Delta r^{-1}\log(\varphi_\Gamma^{n}/\varphi_\Gamma^{n-1})$, or set to $k_0$
+(Godin, Sabatini). Within a range step the interface is frozen at its mid-step position
+$\xi(r^n-\Delta r/2)$, which converges better in $\Delta r$ than the end-of-step position
+(\textbf{approximation 10}: frozen interface within a step; backscatter from the interface
+is neglected, and the method was tested for slopes up to about $0.3$).
+
+\paragraph{Correction of the derivative along the interface (nodes crossed).} At a fixed
+range, $\varphi$ near the interface is made of two smooth curves, one per medium, with the
+same value at the interface but very different slopes (\cref{fig:reprojection}a), since only
+$\rho^{-1}\varphi_z$ is continuous. Each stored node value lies on the curve of the medium
+the node belongs to, and the interface rows of $\mathsf X$ reconstruct both curves from them
+assuming that nodes below $\xi$ lie on the water curve and nodes above on the air curve.
+When the interface crosses a node $j$ between two steps (\cref{fig:reprojection}b), the
+stored value $\varphi_j$ lies on the air curve, but the next step reads it as a value of
+the water curve. The two differ by about $d(\varphi_z^--\varphi_z^+)$, with $d=z_j-\xi$, which
+the stencil interprets as a sharp bump and turns into a spurious source at the surface. This
+is the correction of the range derivative along the interface (the range correction $Q$ of
+Li \cite{Li1997}, used in \cite{Sabatini2018}, plays the same role in the Crank--Nicolson
+scheme). In the present scheme the stored values are re-projected on the curve of the
+medium they enter, using the one-sided Taylor expansions about the interface computed from
+the system \cref{eq:iim-wavy-system} at $r^{n-1}$:
+\begin{equation}
+\varphi^\pm(z)=\varphi_\Gamma+(z-\xi)\varphi_z^\pm+\tfrac12(z-\xi)^2\varphi_{zz}^\pm,
+\qquad
+\varphi_j\leftarrow\varphi_j+\big(\varphi^{\mathrm{new}}(z_j)-\varphi^{\mathrm{old}}(z_j)\big),
+\label{eq:reproject}
+\end{equation}
+where ``new'' is the water side ($-$) for a rising interface and the air side ($+$) for a
+falling one. To first order the added term is $-d\,[\varphi_z]$, which is exactly the
+correction of the kink of $\varphi(r,z_j)$ in range at the crossing, $[\varphi_r]=-\xi_r[\varphi_z]$,
+integrated over the part of the step spent on the wrong side. The re-projection thus
+corrects the inconsistency of the vertical profile and the kink in range at the same time,
+and it is first-order accurate (\textbf{approximation 11}: truncation after the second-order
+Taylor term).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_reprojection.pdf}
+\caption{Node crossed by the interface. (a) Vertical profile at $r^{n-1}$: the node above
+the old interface stores a value of the air curve (dot), whereas the next step reads it as
+a value of the water curve (circle). (b) In the $(r,z)$ plane the node is in air until the
+crossing range $\rho$ and in water afterwards.}
+\label{fig:reprojection}
+\end{figure}
+
+\subsubsection{Self - Starter}\label{sec:starter}
+\sloppy
+
+The marching needs a starting field $\varphi(r_0,z)$ at a small range $r_0$ that represents
+the point source for all the angles the scheme can propagate. Instead of an analytic
+function of $z$ (Gaussian, Salomons \cite{Salomons2001}) we use the self-starter idea of
+Collins \cite{Collins1992}: the starting field is the exact Green's function written as a
+function of the operator $X$, evaluated with the same tridiagonal machinery as the
+marching. We derive it for our source normalisation.
+
+\paragraph{Source and normalisation.} With $\rho\partial_z(\rho^{-1}\partial_z)+k^2=k_0^2(1+X)$,
+the axisymmetric Helmholtz equation with a point source at $(0,z_S)$ is
+\begin{equation}
+\Big[\frac1r\frac{\partial}{\partial r}\Big(r\frac{\partial}{\partial r}\Big)+k_0^2(1+X)\Big]p
+=-\frac2r\,\delta(r)\,\delta(z-z_S).
+\label{eq:helm-src}
+\end{equation}
+The right-hand side is $-4\pi\delta^3(\bm x-\bm x_S)$ in cylindrical coordinates: the point
+source is a ring source independent of the azimuth, and
+$\delta(x)\delta(y)=\delta(r)/(2\pi r)$. In a homogeneous medium the solution of
+$(\Delta+k^2)p=-4\pi\delta^3$ is $p=e^{\ii kR}/R$, i.e.\ unit amplitude at $1$~m. Textbooks
+often use $-\delta^3$, which gives $e^{\ii kR}/(4\pi R)$ \cite{Jensen2011}; the results differ
+by the factor $4\pi$ only.
+
+\paragraph{Normal modes.} In a range-independent medium, $X$ acts on $z$ only. Its
+eigenfunctions $X\phi_m=\lambda_m\phi_m$ (including the interface conditions, the seabed and
+the PML) are modes with horizontal wavenumber $k_{rm}=k_0\sqrt{1+\lambda_m}$, orthogonal
+with the weight $1/\rho$, so that
+$\delta(z-z_S)=\sum_m\phi_m(z_S)\phi_m(z)/\rho(z_S)$ \cite{Jensen2011,Frisk1994}. Writing
+$p=\sum_mR_m(r)\phi_m(z)$ in \cref{eq:helm-src} gives, for each mode, a radial equation
+\begin{equation}
+R_m''+\frac1rR_m'+k_{rm}^2R_m=-\frac2r\delta(r)\frac{\phi_m(z_S)}{\rho(z_S)} .
+\end{equation}
+For $r>0$ it is Bessel's equation of order zero. The outgoing solution for $e^{-\ii\omega t}$
+is the Hankel function $H_0^{(1)}(k_{rm}r)$ (decaying for evanescent modes with
+$k_{rm}=\ii|k_{rm}|$) \cite{DLMF}. Integrating the equation across $r=0$ and using
+$H_0^{(1)}(x)\simeq(2\ii/\pi)\ln x$ for small $x$ gives the amplitude, and
+\begin{equation}
+p(r,z)=\ii\pi\sum_m\frac{\phi_m(z_S)\phi_m(z)}{\rho(z_S)}\,H_0^{(1)}(k_{rm}r)
+=\ii\pi\,H_0^{(1)}\!\big(k_0\sqrt{1+X}\,r\big)\,\delta(z-z_S).
+\label{eq:green-op}
+\end{equation}
+The second form follows because applying a function $F(X)$ to the expansion of
+$\delta(z-z_S)$ multiplies each mode by $F(\lambda_m)$. The branch of the square root is the
+one with $\mathrm{Im}\sqrt{1+\lambda}\ge0$ (decaying evanescent modes), the same one that the
+rotation of the branch cut selects in the propagator. In a homogeneous medium, the
+integral over vertical wavenumbers gives back $e^{\ii kR}/R$ (checked numerically).
+\Cref{eq:green-op} contains, through $X$, the interface, the boundaries and the PML, so no
+image source or reflection coefficient has to be added.
+
+\paragraph{Far-field starting field.} Using $H_0^{(1)}(x)\simeq\sqrt{2/\pi x}\,e^{\ii(x-\pi/4)}$
+for $|k_{rm}r|\gg1$ (\textbf{approximation 12}, the same far-field approximation as in
+the PE; modes with $k_{rm}r\lesssim1$ decay quickly or carry little energy) and dividing
+by the carrier $e^{\ii k_0r}/\sqrt r$,
+\begin{equation}
+\varphi(r_0,z)=\sqrt{\frac{2\pi}{k_0}}\,e^{\ii\pi/4}\,(1+X)^{-1/4}\,
+\exp\!\big[\ii k_0r_0\big(\sqrt{1+X}-1\big)\big]\,\delta(z-z_S).
+\label{eq:selfstarter}
+\end{equation}
+The factor $(1+X)^{-1/4}=(k_{rm}/k_0)^{-1/2}$ gives every mode the amplitude of a point
+source (for a plane wave at an angle $\theta$ from the horizontal, $(\cos\theta)^{-1/2}$);
+the exponential is the propagator from $r=0$ to $r_0$. As a function of $r_0$ it satisfies
+\cref{eq:oneway}, so that the marching continues the starting field consistently. We take
+$r_0=\Delta r$.
+
+\paragraph{Alternative derivation.} Lingevitch and Collins \cite{LingevitchCollins1998}
+obtain the operator for a line source by integrating the wave equation across the source,
+which gives $\partial_rp\to\ii\,\delta(z-z_S)$ and, replacing $\partial_r$ by the one-way
+operator, $k_0\sqrt{1+X}\,p_0=\ldots\,\delta(z-z_S)$, an equation singular at the source.
+Introducing an intermediate smooth field with a regularising operator, then propagating,
+leads to the same operator ($(1+X)^{-1/2}$ for a line source, $(1+X)^{-1/4}$ in the
+cylindrical case of \cref{eq:selfstarter}).
+
+\paragraph{Why a rational approximation cannot be applied directly to the delta.} One could
+evaluate \cref{eq:selfstarter} as $R(\mathsf X)\bm\delta$ with $R$ a rotated Padé approximant of
+$f(X)=(1+X)^{-1/4}\exp[\ii\sigma_0(\sqrt{1+X}-1)]$, $\sigma_0=k_0r_0$. This fails because the
+discrete delta excites the whole spectrum of $\mathsf X$ with equal weight, down to
+$X_{\min}\simeq\min\varepsilon-4/(k_0\Delta z)^2$, and more than $90\,\%$ of it is
+evanescent. The exact $f$ is very small there, $|f|\simeq|1+X|^{-1/4}e^{-\sigma_0\sqrt{|1+X|}}$,
+but the Padé approximant is accurate only near its expansion point: the error on strongly
+evanescent components is about $0.16$ for the default parameters, more than ten times the
+exact value, and it would add an $O(1)$ high-wavenumber noise to the starting field.
+
+\paragraph{Regularisation.} The remedy, common to all self-starters, is to apply exactly a
+regularising operator $S(X)^{-1}$, which damps large $|X|$, before the rational
+approximation, and to approximate $S(X)f(X)$:
+\begin{equation}
+\bm\phi=S(\mathsf X)^{-1}\bm\delta\ \ (\text{exact tridiagonal solves}),\qquad
+\bm\varphi(r_0)=\sqrt{\tfrac{2\pi}{k_0}}\,e^{\ii\pi/4}\,R_S(\mathsf X)\,\bm\phi,\quad R_S\simeq S\,f .
+\end{equation}
+The product is unchanged, $Sf\,S^{-1}=f$, but the Padé error is now divided by $|S(X)|$.
+We use
+\begin{equation}
+S(X)=T(X)^2,\qquad T(X)=1-\frac{X}{X_s},\qquad X_s=\max\mathrm{Re}\,\varepsilon+1 .
+\end{equation}
+It does not vanish on the spectrum, since $X_s$ lies above the largest eigenvalue; this
+excludes $(1+X)^2$ (Lingevitch and Collins), which vanishes for vertical waves
+($X=-1$) where water waves lie, and $(1-X)^2$, which vanishes at $X=1$ when $c_0<c_{\mathrm a}$.
+The error on strongly evanescent components drops from $0.16$ to about $0.008$; the error near
+the branch point is not reduced, but these weakly evanescent components are damped by the
+rotated propagator in the first steps. The function approximated is
+\begin{equation}
+g(X)=T(X)^2\,(1+X)^{-1/4}\exp\!\big[\ii\sigma_0(\sqrt{1+X}-1)\big].
+\end{equation}
+In the rotated variable $Y$ of \cref{eq:rotation}, $(1+X)^{-1/4}=e^{-\ii\alpha/4}(1+Y)^{-1/4}$
+and $T$ is linear in $Y$, so the Taylor coefficients of $g$ are products of the binomial series
+with those of the exponential (\cref{eq:exp-series}); the $[m/m]$ approximant and its factors
+are then obtained as for the propagator, \cref{eq:pade-general,eq:factors}
+(\textbf{approximation 13}: finite-order Padé approximation of $g$).
+
+\paragraph{Implementation.} (i) Build $\mathsf X$ at $r_0$, with the interface rows, and the
+discrete delta ($1/\Delta z$ distributed linearly on the two nodes around $z_S$);
+(ii) solve $T(\mathsf X)\bm\phi'=\bm\delta$ and $T(\mathsf X)\bm\phi=\bm\phi'$;
+(iii) apply the factors of the approximant of $g$, as for one range step;
+(iv) multiply by $\sqrt{2\pi/k_0}\,e^{\ii\pi/4}$.
+
+\paragraph{Comparison with analytic starters.} Gaussian and Salomons starters are analytic
+functions of $z$ at $r_0=0$ whose angular spectra are
+$e^{-\frac12\sin^2\theta}$ and $(1+1.02\sin^2\theta)e^{-0.75\sin^2\theta}$, to be compared
+with the exact $(1-\sin^2\theta)^{-1/4}$ (\cref{fig:starter}). The Gaussian suits the
+narrow-angle PE, Salomons' the wide-angle PE (about $1$~dB error at $45^\circ$), and both
+assume that the source medium has $k=k_0$, and need an image term for the surface. The
+self-starter has none of these limits, since it is built from $X$ itself.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.7\linewidth]{figures/fig_starter.pdf}
+\caption{Angular spectrum of the Gaussian and Salomons starters relative to the exact point
+source, (source medium with $k=k_0$).}
+\label{fig:starter}
+\end{figure}
+
+\fussy
+\subsection{Atmospheric Absorption}
+
+
+\section{Implementation}
+
+
+
+\section{Validation}
+
+\begin{thebibliography}{99}
+\small
+\bibitem{Avilov1995}
+K.~V. Avilov, ``Pseudo-differential parabolic equations of sound propagation in the
+slowly range-dependent ocean and their numerical solutions,'' \emph{Acoust. Phys.}
+\textbf{41}(1), 1--7 (1995).
+
+\bibitem{BakerGraves1996}
+G.~A. Baker and P.~Graves-Morris, \emph{Pad\'e Approximants}, 2nd ed.
+(Cambridge University Press, 1996).
+
+\bibitem{Bamberger1988}
+A.~Bamberger, B.~Engquist, L.~Halpern and P.~Joly, ``Higher order paraxial wave equation
+approximations in heterogeneous media,'' \emph{SIAM J. Appl. Math.} \textbf{48}, 129--154
+(1988).
+
+\bibitem{Berenger1994}
+J.-P. B\'erenger, ``A perfectly matched layer for the absorption of electromagnetic
+waves,'' \emph{J. Comput. Phys.} \textbf{114}, 185--200 (1994).
+
+\bibitem{ChewWeedon1994}
+W.~C. Chew and W.~H. Weedon, ``A 3D perfectly matched medium from modified Maxwell's
+equations with stretched coordinates,'' \emph{Microw. Opt. Technol. Lett.} \textbf{7},
+599--604 (1994).
+
+\bibitem{CollinsWestwood1991}
+M.~D. Collins and E.~K. Westwood, ``A higher-order energy-conserving parabolic equation
+for range-dependent ocean depth, sound speed, and density,'' \emph{J. Acoust. Soc. Am.}
+\textbf{89}(3), 1068--1075 (1991).
+
+\bibitem{Collins1992}
+M.~D. Collins, ``A self-starter for the parabolic equation method,''
+\emph{J. Acoust. Soc. Am.} \textbf{92}(4), 2069--2074 (1992).
+
+\bibitem{DLMF}
+F.~W.~J. Olver et al.\ (eds.), \emph{NIST Digital Library of Mathematical Functions},
+Chapter 10 (Bessel functions), \url{https://dlmf.nist.gov/10}.
+
+\bibitem{Frisk1994}
+G.~V. Frisk, \emph{Ocean and Seabed Acoustics: A Theory of Wave Propagation}
+(Prentice Hall, Englewood Cliffs, 1994).
+
+\bibitem{Jensen2011}
+F.~B. Jensen, W.~A. Kuperman, M.~B. Porter and H.~Schmidt, \emph{Computational Ocean
+Acoustics}, 2nd ed. (Springer, New York, 2011).
+
+\bibitem{LingevitchCollins1998}
+J.~F. Lingevitch and M.~D. Collins, ``Wave propagation in range-dependent poro-acoustic
+waveguides,'' \emph{J. Acoust. Soc. Am.} \textbf{104}(2), 783--790 (1998).
+
+\bibitem{Godin1999}
+O.~A. Godin, ``Reciprocity and energy conservation within the parabolic
+approximation,'' \emph{Wave Motion} \textbf{29}, 175--194 (1999).
+
+\bibitem{LeeMcDaniel1988}
+D.~Lee and S.~T. McDaniel, \emph{Ocean Acoustic Propagation by Finite Difference
+Methods} (Pergamon Press, Oxford, 1988).
+
+\bibitem{LeVeque1994}
+R.~J. LeVeque and Z.~Li, ``The immersed interface method for elliptic equations with
+discontinuous coefficients and singular sources,'' \emph{SIAM J. Numer. Anal.}
+\textbf{31}(4), 1019--1044 (1994).
+
+\bibitem{Li1997}
+Z.~Li, ``Immersed interface methods for moving interface problems,''
+\emph{Numer. Algorithms} \textbf{14}(4), 269--293 (1997).
+
+\bibitem{LuZhu2007}
+Y.~Y. Lu and J.~Zhu, ``Perfectly matched layer for acoustic waveguide
+modeling---benchmark calculations and perturbation analysis,'' \emph{CMES}
+\textbf{22}(3), 235--247 (2007).
+
+\bibitem{Sabatini2018}
+R.~Sabatini and P.~Cristini, ``An immersed interface method for the solution of the
+standard parabolic equation in range-dependent ocean environments,''
+\emph{J. Acoust. Soc. Am.} \textbf{143}(4), EL243--EL247 (2018).
+
+\bibitem{Sabatini2018WA}
+R.~Sabatini and P.~Cristini, ``An immersed interface method for the solution of the
+wide-angle parabolic equation in range-dependent ocean environments,''
+\emph{J. Acoust. Soc. Am.} \textbf{143}(3), 1975--1976 (2018) (abstract,
+doi:10.1121/1.5036511).
+
+\bibitem{Claerbout1976}
+J.~F. Claerbout, \emph{Fundamentals of Geophysical Data Processing} (McGraw-Hill, New
+York, 1976).
+
+\bibitem{Collins1990}
+M.~D. Collins, ``The rotated parabolic equation and sloping ocean bottoms,''
+\emph{J. Acoust. Soc. Am.} \textbf{87}(3), 1035--1037 (1990).
+
+\bibitem{Collins1993}
+M.~D. Collins, ``A split-step Pad\'e solution for the parabolic equation method,''
+\emph{J. Acoust. Soc. Am.} \textbf{93}(4), 1736--1742 (1993).
+
+\bibitem{GilbertWhite1989}
+K.~E. Gilbert and M.~J. White, ``Application of the parabolic equation to sound
+propagation in a refracting atmosphere,'' \emph{J. Acoust. Soc. Am.} \textbf{85}(2),
+630--637 (1989).
+
+\bibitem{Milinazzo1997}
+F.~A. Milinazzo, C.~A. Zala and G.~H. Brooke, ``Rational square-root approximations for
+parabolic equation algorithms,'' \emph{J. Acoust. Soc. Am.} \textbf{101}(2), 760--766
+(1997).
+
+\bibitem{Salomons2001}
+E.~M. Salomons, \emph{Computational Atmospheric Acoustics} (Kluwer, Dordrecht, 2001).
+
+\bibitem{Tappert1977}
+F.~D. Tappert, ``The parabolic approximation method,'' in \emph{Wave Propagation and
+Underwater Acoustics}, edited by J.~B. Keller and J.~S. Papadakis, Lecture Notes in
+Physics Vol.~70 (Springer, 1977), 224--287.
+\end{thebibliography}
+
+\end{document}

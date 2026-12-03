@@ -1,0 +1,47 @@
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta}
+\begin{document}
+\begin{tikzpicture}[>=Stealth,font=\small]
+  % ---------- (a) vertical profile at r^{n-1}
+  \begin{scope}
+    \draw[->,gray] (0,-2) -- (0,2.4) node[above] {$z$};
+    \draw[->,gray] (0,-2) -- (4.6,-2) node[right] {$\psi$};
+    \draw[blue!60!black,dashed] (0,0) -- (4.6,0);
+    \node[blue!60!black,anchor=west] at (4.6,0) {$\xi$};
+    % water curve (solid below, dashed extension above)
+    \draw[thick,blue!70!black,domain=-1.9:0,samples=30] plot ({2+1.6*\x+0.4*\x*\x},{\x});
+    \draw[thick,blue!70!black,dashed,domain=0:1.1,samples=30] plot ({2+1.6*\x+0.4*\x*\x},{\x});
+    % air curve (solid above, dashed extension below)
+    \draw[thick,red!70!black,domain=0:2.2,samples=30] plot ({2+0.15*\x-0.15*\x*\x},{\x});
+    \draw[thick,red!70!black,dashed,domain=-0.9:0,samples=30] plot ({2+0.15*\x-0.15*\x*\x},{\x});
+    \node[blue!70!black,anchor=west] at (1.0,-1.5) {water: $\psi^-(z)$};
+    \node[red!70!black,anchor=west] at (2.4,2.0) {air: $\psi^+(z)$};
+    % node z_j above the old interface
+    \def\zj{0.9}
+    \draw[dotted] (0,\zj) -- (4.4,\zj); \node[anchor=east] at (0,\zj) {$z_j$};
+    \fill[red!70!black] ({2+0.15*\zj-0.15*\zj*\zj},\zj) circle (2.2pt);
+    \draw[blue!70!black] ({2+1.6*\zj+0.4*\zj*\zj},\zj) circle (2.5pt);
+    \draw[->] ({2+0.15*\zj-0.15*\zj*\zj+0.1},\zj+0.18) to[bend left=25]
+         node[below,pos=0.5] {$\psi^--\psi^+$} ({2+1.6*\zj+0.4*\zj*\zj-0.1},\zj+0.18);
+    \node at (2.3,-2.6) {(a) profile at $r^{n-1}$};
+  \end{scope}
+  % ---------- (b) (r,z) plane
+  \begin{scope}[xshift=8cm]
+    \draw[->,gray] (0,-2) -- (0,2.4) node[above] {$z$};
+    \draw[->,gray] (0,-2) -- (5,-2) node[right] {$r$};
+    \draw[very thick,blue!60!black,domain=0.3:4.7,samples=40] plot (\x,{-0.9+1.9*(\x-0.3)/4.4});
+    \node[blue!60!black,anchor=west] at (4.8,1.1) {$\xi(r)$};
+    \draw[dotted] (0,0.0) -- (4.2,0.0) node[right] {$z_j$};
+    
+    \node at (3.3,1.4) {air};
+    \node at (1.2,-1.4) {water};
+    \draw[gray] (1,-2) -- (1,2) node[above] {$r^{n-1}$};
+    \draw[gray] (4,-2) -- (4,2) node[above] {$r^{n}$};
+    \def\xr{{0.3+4.4*0.9/1.9}}
+    \fill (\xr,0) circle (2pt);
+    \draw[->] (\xr,0.45) -- (\xr,0.08) node[pos=0,above] {crossing $\rho$};
+    \node at (2.5,-2.6) {(b) $(r,z)$ plane};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
