@@ -95,8 +95,11 @@ def read_wape(fname: str | Path, side: bool = True) -> xr.Dataset:
     )
 
 
-def assemble_polar(cfg: PropagationConfig, isource: int = 0) -> xr.Dataset:
+def assemble_polar(cfg: PropagationConfig, isource: int = 0, **params) -> xr.Dataset:
     """Gather all WAPE runs of one source on a common polar grid centred on the source.
+
+    With a ``sweep``, ``params`` gives one value per sweep key (e.g. ``phi_wave=1.57``) and
+    selects the runs to read; these values are stored in ``ds.attrs``.
 
     The grid has ``r = 0, dx_out, ... rmax`` with ``rmax`` the largest distance to
     a corner of the domain plus 50 m, and ``z = 0, dx_out, ..., < Lz`` (EWAPE: ``z = -H, -H + dz_out, ...``) (``side``) or
@@ -107,6 +110,7 @@ def assemble_polar(cfg: PropagationConfig, isource: int = 0) -> xr.Dataset:
         Dataset with ``deltaL(r, tau, z, freq, source_height)`` and
         ``terrain(r, tau)``, plus the polar grid coordinates (``x``, ``y``).
     """
+    cfg.check_params(params)
     w = cfg.wape
     side = bool(w.side)
     dom = {"Lx1": w.Lx1, "Lx2": w.Lx2, "Ly1": w.Ly1, "Ly2": w.Ly2, "Lz": w.Lz}
@@ -128,7 +132,7 @@ def assemble_polar(cfg: PropagationConfig, isource: int = 0) -> xr.Dataset:
     surface = np.full((r.size, tau.size), np.nan)
     for ih, height in enumerate(heights):
         for it, t in enumerate(tau):
-            res = read_wape(wape_filename(case_dir(cfg, isource, height), w.case_name, t), side)
+            res = read_wape(wape_filename(case_dir(cfg, isource, height, params), w.case_name, t), side)
             if field is None:
                 field = res.attrs["field"]
             elif res.attrs["field"] != field:
@@ -161,7 +165,7 @@ def assemble_polar(cfg: PropagationConfig, isource: int = 0) -> xr.Dataset:
     ds["surface"] = (("r", "tau"), surface, {"units": "m"})
     topo = bool(np.nanmax(terrain) - np.nanmin(terrain) > 1e-6)
     ds.attrs.update(side=int(side), topo=int(topo), topo_following=int(topo and not side), isource=isource,
-                    field=field)
+                    field=field, **params)
     return ds
 
 
@@ -347,18 +351,19 @@ class DeltaL(_DatasetWrapper):
         self.cfg = cfg
 
     @classmethod
-    def from_cases(cls, cfg: PropagationConfig, isource: int = 0) -> "DeltaL":
-        return cls(assemble_polar(cfg, isource), cfg)
+    def from_cases(cls, cfg: PropagationConfig, isource: int = 0, **params) -> "DeltaL":
+        """See :func:`assemble_polar` (``params``: one value per ``sweep`` key)."""
+        return cls(assemble_polar(cfg, isource, **params), cfg)
 
     def _new(self, ds):                      # keep cfg through loop_angle, to_grid, ...
         return type(self)(ds, self.cfg)    
 
 
     @classmethod
-    def from_yaml(cls, fname: str, isource: int = 0) -> "DeltaL":
+    def from_yaml(cls, fname: str, isource: int = 0, **params) -> "DeltaL":
         """See :func:`assemble_polar`."""
         cfg = PropagationConfig.from_yaml(fname)
-        ds = assemble_polar(cfg, isource)
+        ds = assemble_polar(cfg, isource, **params)
         ds.attrs["yaml_fname"] = fname
         return cls(ds,cfg)
 

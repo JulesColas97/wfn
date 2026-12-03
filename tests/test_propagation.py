@@ -156,6 +156,117 @@ def test_prepare_cases(tmp_path):
     assert run[1:4] == ["cd t0/40/", "time ./2D_WAPE >out.out", "cd - >/dev/null"]
 
 
+def test_prepare_cases_sweep(tmp_path):
+    exe = tmp_path / "2D_WAPE_src"
+    exe.write_text("#!/bin/bash\n")
+    cfg = base_cfg(tmp_path / "runs", executable=str(exe), backend="ewape",
+                   sweep={"phi_wave": [0, 1.5], "A_wave": [2.0]})
+    assert cfg.sweep_cases() == [{"phi_wave": 0, "A_wave": 2.0}, {"phi_wave": 1.5, "A_wave": 2.0}]
+    dirs = prepare_cases(cfg)
+    rel = [str(d.relative_to(tmp_path / "runs")) for d in dirs]
+    assert rel == ["t0/phi_wave_0/A_wave_2/40", "t0/phi_wave_0/A_wave_2/80",
+                   "t0/phi_wave_1.5/A_wave_2/40", "t0/phi_wave_1.5/A_wave_2/80"]
+    w = read_namelist(dirs[3] / "input.nml", "ewape")
+    assert w.phi_wave == 1.5 and w.A_wave == 2.0 and w.source_height == 80
+    run = (tmp_path / "runs/run.sh").read_text()
+    assert all(f"cd {d}/" in run for d in rel)
+    assert cfg.output_file(0, cfg.sweep_cases()[1]).name == "deltaL_0_phi_wave_1.5_A_wave_2.nc"
+
+
+def test_launcher_config():
+    from wfn.propagation import LauncherConfig, LocalLauncher, SlurmMareLauncher
+    assert isinstance(LauncherConfig.from_dict(None), LocalLauncher)
+    la = LauncherConfig.from_dict({"type": "slurm_mare", "ncore": 96, "account": "x", "qos": "q", "job_name": "j"})
+    assert isinstance(la, SlurmMareLauncher) and (la.ncore, la.account, la.job_name) == (96, "x", "j")
+    with pytest.raises(ValueError, match="unknown launcher"):
+        LauncherConfig.from_dict({"type": "pbs"})
+    with pytest.raises(Exception):
+        LauncherConfig.from_dict({"type": "local", "account": "x"})  # slurm key on the local launcher
+    assert la.n_tau_split(24, 72) == 4 and la.n_tau_split(120, 72) == 1 and la.n_tau_split(1, 8) == 8
+
+
+def test_prepare_cases_local_tau_split(tmp_path):
+    exe = tmp_path / "2D_WAPE_src"
+    exe.write_text("#!/bin/bash\n")
+    cfg = base_cfg(tmp_path / "runs", executable=str(exe), launcher={"ncore": 4})  # 2 cases -> 2 chunks
+    dirs = prepare_cases(cfg)
+    assert sorted(p.name for p in dirs[0].glob("input*.nml")) == ["input_t0.nml", "input_t1.nml"]
+    taus = [read_namelist(dirs[0] / f"input_t{j}.nml").tau for j in range(2)]
+    assert taus == [[0, 90], [180, 270]]
+    run = (tmp_path / "runs/run.sh").read_text().splitlines()
+    assert run[1:4] == ["cd t0/40/", "time ./2D_WAPE -f input_t0.nml >out_input_t0.out", "cd - >/dev/null"]
+    from wfn.propagation import find_runs
+    assert len(find_runs(cfg.work_path)) == 4
+    # prepared again without split: the old chunks are removed
+    cfg.launcher.ncore = 1
+    prepare_cases(cfg)
+    assert [p.name for p in dirs[0].glob("input*.nml")] == ["input.nml"]
+
+
+def test_prepare_cases_slurm(tmp_path):
+    exe = tmp_path / "2D_WAPE_src"
+    exe.write_text("#!/bin/bash\n")
+    slurm = {"type": "slurm_mare", "ncore": 6, "account": "acc", "qos": "q", "job_name": "jb"}
+    cfg = base_cfg(tmp_path / "runs", executable=str(exe), launcher=slurm)  # 2 cases, 4 tau -> 3 chunks
+    prepare_cases(cfg)
+    work = tmp_path / "runs"
+    sims = (work / "sims.txt").read_text().split()
+    assert len(sims) == 6 and sims[0] == "t0/40/input_t0.nml"
+    run = (work / "run.sh").read_text()
+    for key in ("--account=acc", "--qos=q", "--job-name=jb", "--ntasks=6", "mapfile -t SIMS < sims.txt",
+                'srun --ntasks=1 --cpus-per-task=1 --exact ./2D_WAPE -f "$INP.nml"'):
+        assert key in run, key
+    assert (work / "logs").is_dir()
+
+    # more cases than ncore: no split, still one job with one task per case
+    cfg = base_cfg(tmp_path / "runs2", executable=str(exe), source_heights=[10, 20, 30, 40, 50],
+                   launcher={**slurm, "ncore": 3})
+    prepare_cases(cfg)
+    work = tmp_path / "runs2"
+    assert len((work / "sims.txt").read_text().split()) == 5
+    assert "--ntasks=5" in (work / "run.sh").read_text()
+    assert not list(work.glob("run_*.sh")) and not (work / "submit.sh").exists()
+
+
+def test_sweep_bad_keys(tmp_path):
+    with pytest.raises(ValueError, match="not a parameter"):
+        base_cfg(tmp_path, sweep={"phi_wave": [0]})  # piecewape: no waves
+    with pytest.raises(ValueError, match="set per case"):
+        base_cfg(tmp_path, sweep={"source_height": [10]})
+
+
+def test_assemble_polar_sweep(tmp_path):
+    cfg = base_cfg(tmp_path, backend="ewape", sweep={"phi_wave": [0, 1.5]},
+                   wape=dict(H=20.0, dz_out=10.0, dx_out=10.0))
+    z = cfg.wape.z_levels(30)
+    for p in cfg.sweep_cases():
+        make_runs(cfg, lambda R, Z, f, h, t, ph=p["phi_wave"]: ph + 0 * R, z=z, params=p)
+    ds = assemble_polar(cfg, 0, phi_wave=1.5)
+    assert ds.deltaL.dims == ("r", "tau", "z", "freq", "source_height")
+    assert ds.attrs["phi_wave"] == 1.5
+    assert float(ds.deltaL.isel(r=3, tau=0, z=0, freq=0, source_height=0)) == 1.5
+    assert DeltaL.from_cases(cfg, 0, phi_wave=0).ds.deltaL.max() == 0
+    with pytest.raises(ValueError, match="sweep key"):
+        assemble_polar(cfg, 0)
+    with pytest.raises(ValueError, match="not in the sweep values"):
+        assemble_polar(cfg, 0, phi_wave=3.0)
+
+
+def test_prepare_cases_writes_only_given_keys(tmp_path):
+    exe = tmp_path / "2D_WAPE_src"
+    exe.write_text("#!/bin/bash\n")
+    cfg = base_cfg(tmp_path / "runs", executable=str(exe), backend="ewape", sweep={"phi_wave": [1.5]},
+                   wape=dict(c_water=1480.0))
+    txt = (prepare_cases(cfg)[0] / "input.nml").read_text()
+    for key in ("c_water=1480.0", "phi_wave=1.5", "source_height=40", "Lx1=200", "tau(1)=", "frequencies(1)=",
+                "case_name='c0'", "H=100.0", "dz_out="):
+        assert key in txt, key
+    assert "rho_water" not in txt and "pml_size" not in txt and "seabed_type" not in txt
+    # config built in Python (no input file): every key is written
+    cfg2 = PropagationConfig(backend="ewape", work_dir=str(tmp_path / "py"), executable=str(exe))
+    assert "rho_water" in (prepare_cases(cfg2)[0] / "input.nml").read_text()
+
+
 def test_missing_executable(tmp_path, monkeypatch):
     monkeypatch.delenv("WFN_WAPE", raising=False)
     with pytest.raises(FileNotFoundError):
@@ -194,12 +305,12 @@ def test_read_wape_legacy_layout(tmp_path):
     assert float(ds.deltaL.sel(r=20, z=10, freq=50)) == 80 and "u" not in ds
 
 
-def make_runs(cfg, func, z=None):
+def make_runs(cfg, func, z=None, params=None):
     """Fake WAPE outputs for every (height, tau); the run along tau stops at r = 300."""
     r = np.arange(0, 310, 10.0)
     z = np.arange(0, 30, 10.0) if z is None else z
     for h in cfg.heights():
-        d = case_dir(cfg, 0, h)
+        d = case_dir(cfg, 0, h, params)
         d.mkdir(parents=True, exist_ok=True)
         for t in cfg.angles():
             write_fake_wape(wape_filename(d, "c0", t), r, z, cfg.freqs(),

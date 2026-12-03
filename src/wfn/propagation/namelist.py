@@ -26,10 +26,15 @@ def _format(key: str, value) -> list[str]:
     return [f"{key}={value}"]
 
 
-def namelist_text(inputs: WapeInputs) -> str:
-    """Namelist content (``$inputs ... $end inputs``). Unset values and empty lists are skipped."""
+def namelist_text(inputs: WapeInputs, keys: set[str] | None = None) -> str:
+    """Namelist content (``$inputs ... $end inputs``). Unset values and empty lists are skipped.
+
+    With ``keys``, only these keys are written (the Fortran code uses its defaults for the others).
+    """
     lines = ["$inputs"]
     for f in dataclasses.fields(inputs):
+        if keys is not None and f.name not in keys:
+            continue
         value = getattr(inputs, f.name)
         if value is None or (isinstance(value, (list, tuple)) and len(value) == 0):
             continue
@@ -38,12 +43,12 @@ def namelist_text(inputs: WapeInputs) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_namelist(inputs: WapeInputs, path: str | Path) -> Path:
-    """Write ``inputs`` to ``path`` (a file, or a directory where ``input.nml`` is created)."""
+def write_namelist(inputs: WapeInputs, path: str | Path, keys: set[str] | None = None) -> Path:
+    """Write ``inputs`` to ``path`` (a file, or a directory where ``input.nml`` is created), see :func:`namelist_text`."""
     path = Path(path)
     if path.is_dir():
         path = path / "input.nml"
-    path.write_text(namelist_text(inputs))
+    path.write_text(namelist_text(inputs, keys))
     return path
 
 

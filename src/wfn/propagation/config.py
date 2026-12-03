@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import ClassVar, Optional
 import numpy as np
 
 from ..config import get_section, load_yaml, structure
+from .launcher import LauncherConfig, LocalLauncher
 
 
 @dataclass
@@ -23,6 +25,10 @@ class WapeInputs:
     """
 
     backend: ClassVar[str] = ""
+    # always written in input.nml: the Python side reads them back (file names, output grid)
+    required_keys: ClassVar[frozenset[str]] = frozenset(
+        {"case_name", "side", "dx_out", "receiver_heights", "Lx1", "Lx2", "Ly1", "Ly2", "Lz"}
+    )
     _registry: ClassVar[dict[str, type["WapeInputs"]]] = {}
 
     def __init_subclass__(cls, backend: str | None = None, **kwargs):
@@ -117,6 +123,8 @@ class PiecewapeInputs(WapeInputs, backend="piecewape"):
 class EwapeInputs(WapeInputs, backend="ewape"):
     """Namelist parameters of ``EWAPE`` (offshore), on top of :class:`WapeInputs`."""
 
+    required_keys: ClassVar[frozenset[str]] = WapeInputs.required_keys | {"H", "dz_out"}
+
     H: float = 100.0
     c_water: float = 1500.0
     rho_water: float = 1000.0
@@ -205,6 +213,14 @@ class PropagationConfig:
           frequencies: [50, 100]          # optional, else wape.frequencies
           domain: {xmin: -1000, xmax: 1000, ymin: -1000, ymax: 1000, zmax: 300}
           output: results/deltaL          # <output>_<i>.nc
+          sweep:                          # optional: other wape keys to loop over
+            phi_wave: [0, 1.57]           # -> t<i>/phi_wave_<v>/<int(height)>/
+          launcher:                       # optional, default {type: local, ncore: 1}
+            type: slurm_mare              # see ``launcher.py``
+            ncore: 96
+            account: upm101
+            qos: gp_resa
+            job_name: ewape
           wape:                           # Fortran namelist parameters (WapeInputs)
             case_name: c0
             dx_out: 5
@@ -213,7 +229,16 @@ class PropagationConfig:
 
     Without ``domain`` the ``Lx1/Lx2/Ly1/Ly2/Lz`` values of ``wape`` are used as
     is for every source. Relative paths are relative to the input file directory.
+
+    ``sweep`` maps ``wape`` keys to lists of values: one run per combination, in nested folders
+    (one level per key, in the order of the dict, the source height is the last level).
     """
+
+    # set per case by ``cases.case_inputs``: cannot be swept
+    _NOT_SWEEPABLE: ClassVar[set[str]] = {
+        "source_height", "tau", "taumin", "taumax", "nb_tau", "frequencies",
+        "Lx1", "Lx2", "Ly1", "Ly2", "Lz", "Xs_flow", "Ys_flow", "Xs_terrain", "Ys_terrain", "Xs_wave", "Ys_wave",
+    }
 
     backend: str = "piecewape"  # "piecewape" (onshore, topography) or "ewape" (offshore)
     wape: Optional[WapeInputs] = None  # None: defaults of the backend (see ``__post_init__``)
@@ -226,22 +251,44 @@ class PropagationConfig:
     frequencies: Optional[list[float]] = None
     domain: Optional[DomainConfig] = None
     output: Optional[str] = None
+    sweep: Optional[dict[str, list]] = None
+    launcher: LauncherConfig = field(default_factory=LocalLauncher)
     base_dir: Optional[str] = None
 
     def __post_init__(self):
+        # ``wape`` keys given in the input file (set by ``from_dict``); None: write every key
+        self.wape_keys: set[str] | None = None
         inputs_cls = WapeInputs.for_backend(self.backend)  # validates the backend
         if self.wape is None:
             self.wape = inputs_cls()
         elif not isinstance(self.wape, inputs_cls):
             raise TypeError(f"backend {self.backend!r} needs {inputs_cls.__name__}, got {type(self.wape).__name__}")
+        self.check_sweep()
+
+    def check_sweep(self) -> None:
+        """Raise if a ``sweep`` key is not a ``wape`` field or is set per case."""
+        names = {f.name for f in dataclasses.fields(self.wape)}
+        for key, values in (self.sweep or {}).items():
+            if key not in names:
+                raise ValueError(f"sweep key {key!r} is not a parameter of {type(self.wape).__name__}")
+            if key in self._NOT_SWEEPABLE:
+                raise ValueError(f"sweep key {key!r} is set per case, use the dedicated propagation key")
+            if not values:
+                raise ValueError(f"sweep key {key!r} has no values")
 
     @classmethod
     def from_dict(cls, data: dict, base_dir: str | Path | None = None) -> "PropagationConfig":
         data = dict(data)
         wape = data.pop("wape", None) or {}
+        sweep = data.pop("sweep", None)  # checked once ``wape`` is built (cattrs would wrap the error)
+        launcher = data.pop("launcher", None)  # its class depends on ``launcher.type``
         inputs_cls = WapeInputs.for_backend(data.get("backend", cls.backend))
         cfg = structure(data, cls)  # ``wape`` is built apart: its class depends on the backend
         cfg.wape = structure(dict(wape), inputs_cls)  # unknown keys (e.g. of the other backend) raise
+        cfg.wape_keys = set(wape)
+        cfg.launcher = LauncherConfig.from_dict(launcher)
+        cfg.sweep = {k: list(v) for k, v in sweep.items()} if sweep else None
+        cfg.check_sweep()
         if base_dir is not None:
             cfg.base_dir = str(base_dir)
         return cfg
@@ -294,6 +341,36 @@ class PropagationConfig:
     def freqs(self) -> list[float]:
         return list(self.frequencies) if self.frequencies else list(self.wape.frequencies)
 
-    def output_file(self, isource: int) -> Path:
+    def sweep_cases(self) -> list[dict]:
+        """All combinations of the ``sweep`` values, e.g. ``[{"phi_wave": 0}, {"phi_wave": 1.57}]``.
+
+        ``[{}]`` without sweep.
+        """
+        sweep = self.sweep or {}
+        return [dict(zip(sweep, values)) for values in itertools.product(*sweep.values())]
+
+    def n_cases(self) -> int:
+        """Number of case folders: sources x sweep combinations x source heights."""
+        return len(self.source_positions()) * len(self.sweep_cases()) * len(self.heights())
+
+    def check_params(self, params: dict) -> None:
+        """Raise if ``params`` does not give one value of each ``sweep`` key."""
+        sweep = self.sweep or {}
+        if set(params) != set(sweep):
+            raise ValueError(f"expected one value for each sweep key {list(sweep)}, got {list(params)}")
+        for key, value in params.items():
+            if not any(np.isclose(value, v) for v in sweep[key]):
+                raise ValueError(f"{key}={value} is not in the sweep values {sweep[key]}")
+
+    def output_file(self, isource: int, params: dict | None = None) -> Path:
         out = self.output or "deltaL"
-        return self.path(f"{out}_{isource}.nc")
+        suffix = "".join(f"_{k}_{format_value(v)}" for k, v in (params or {}).items())
+        return self.path(f"{out}_{isource}{suffix}.nc")
+
+
+def format_value(v) -> str:
+    """Value as written in folder and file names: ``2.0 -> "2"``, ``1.57 -> "1.57"``."""
+    if isinstance(v, (bool, str)):
+        return str(v)
+    v = float(v)
+    return str(int(v)) if v.is_integer() else str(v)
