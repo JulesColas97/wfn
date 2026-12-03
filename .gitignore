@@ -19,6 +19,8 @@ xfoil_input.txt
 # example outputs
 examples/**/results/
 examples/**/*.png
+examples/**/*.h5
+examples/**/*.nc
 examples/**/single_receiver.nc
 examples/airfoil_nrel/*.nc
 examples/airfoil_nrel/*.log
@@ -30,3 +32,9 @@ studies
 # Fortran 
 *.o
 *.mod
+
+
+# latex 
+doc/manuscript/
+doc/aux/
+
