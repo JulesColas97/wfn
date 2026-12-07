@@ -987,8 +987,8 @@ contains
             mesh%nx = mesh%nxmax
             mesh%nz = mesh%nzmax
 
-            allocate(mesh%x_grid(mesh%nxmax, mesh%nzmax))
-            allocate(mesh%z_grid(mesh%nxmax, mesh%nzmax))
+            ! no 2D x_grid/z_grid here: on a flat single domain they are the
+            ! tensor product of mesh%x and mesh%z (saves 2*nx*nz reals)
             allocate(mesh%x(mesh%nxmax))
             allocate(mesh%z(mesh%nzmax))
 
@@ -999,11 +999,6 @@ contains
 
             do ii = 1, mesh%nzmax
                 mesh%z(ii) = mesh%dz*(ii -1)
-                mesh%x_grid(:,ii) = mesh%x
-            enddo
-
-            do ii = 1, mesh%nxmax
-                mesh%z_grid(ii,:) = mesh%z
             enddo
 
             ! set the connectivty matrix 

@@ -151,7 +151,11 @@ contains
         ! evaluated as  g(X) [T(X)^-2 delta],  g = T^2 (1+X)^(-1/4) exp(...),  T = 1 - X/Xs
         ! -----------------------------------------------------------------
         call X_row(1, X0sub, X0dia, X0sup, S_prev) 
-        Xs = maxval(abs(flow2D%epsilon_eff)) + 1.0_wp
+        Xs = 0.0_wp
+        do ii = 1, mesh%nx
+            Xs = max(Xs, maxval(abs(flow2D%epsilon_eff(:, ii))))
+        end do
+        Xs = Xs + 1.0_wp
         
         ! delta function at the source 
         ! spread between 2 points 

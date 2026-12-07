@@ -493,7 +493,7 @@ subroutine write_side(case_name,tau,freq,sol)
     ! write p imag and real
   !  call write_2Darray(real(p_vect), ceiling((1.*nx)/nbout), ceiling((1.*ny)/nbout),'p_real',group_id)
   !  call write_2Darray(aimag(p_vect), ceiling((1.*nx)/nbout), ceiling((1.*ny)/nbout),'p_imag',group_id)
-    call write_2Darray(sol%deltaL_side, nx, ny,'TL',group_id)
+    call write_2Darray(sol%deltaL_side, nx, ny,'deltaL',group_id)
 
 
     ! close group
@@ -633,7 +633,7 @@ subroutine write_receiver(case_name,tau,freq, nx,heights, receiver, mesh)
     group_name = trim('/receiver/'//freq_str)
 
     call h5gcreate_f(file_id, group_name, group_id, error)
-    call write_2Darray(receiver, nx, size(heights),'TL',group_id)
+    call write_2Darray(receiver, nx, size(heights),'deltaL',group_id)
     
     if (allocated(mesh%Lxc)) then 
     call  write_1Darray(mesh%Lxc,mesh%ndomain,'Lxc',group_id)

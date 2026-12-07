@@ -49,13 +49,13 @@ program main
 
         ! save to files
         allocate(TL(mesh%nx_coarse, mesh%nz_coarse)) 
-        TL = 20*log10(abs(p_out_side))
+        TL = 20*log10(max(abs(p_out_side), 1.0e-15_wp))
 
         call write_side(cfg%case_name,cfg%tau(kk),cfg%frequencies(ii),TL)
         deallocate(TL)
 
         allocate(TL(mesh%nx_coarse, size(cfg%receiver_heights))) 
-        TL = 20*log10(abs(p_out_rec))
+        TL = 20*log10(max(abs(p_out_rec), 1.0e-15_wp))
         call write_receiver(cfg%case_name,cfg%tau(kk),cfg%frequencies(ii),TL)
         deallocate(TL)
 

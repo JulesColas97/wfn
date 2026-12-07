@@ -18,7 +18,7 @@ module mesh_mod
 
         real(wp), allocatable, dimension(:) :: x, x_coarse
         real(wp), allocatable, dimension(:) :: z, z_coarse
-        logical, allocatable, dimension(:, :) :: water_coarse, water_fine
+        logical, allocatable, dimension(:, :) :: water_coarse
         real(wp), allocatable, dimension(:) :: xi_coarse, xi,xi_r, xi_rr
         integer, allocatable :: js(:), js_coarse(:)
         integer :: nbout
@@ -396,17 +396,12 @@ contains
                 print *, "init_fine_mesh: surface too close to the seabed (H too small)"
                 stop
             end if
-            allocate(mesh%water_fine(mesh%nx, mesh%nz))
-            do ii = 1, mesh%nx
-            mesh%water_fine(ii,:) = mesh%z <= mesh%xi(ii)
-            end do
         end subroutine
 
 
         subroutine clean_fine_mesh()
             deallocate(mesh%x)
             deallocate(mesh%z)
-            deallocate(mesh%water_fine)
             deallocate(mesh%xi)
             deallocate(mesh%xi_r)
             deallocate(mesh%xi_rr)

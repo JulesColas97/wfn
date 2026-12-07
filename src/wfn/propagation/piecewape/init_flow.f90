@@ -171,8 +171,16 @@ contains
         allocate(u_temp(nxout,nz))
         allocate(w_temp(nxout,nz))
         allocate(c_temp(nxout,nz))
-        x_temp(:,:) = mesh%x_grid(1:nx:nbout, 1:nz)
-        z_temp(:,:) = mesh%z_grid(1:nx:nbout, 1:nz)
+        if (allocated(mesh%x_grid)) then
+            x_temp(:,:) = mesh%x_grid(1:nx:nbout, 1:nz)
+            z_temp(:,:) = mesh%z_grid(1:nx:nbout, 1:nz)
+        else
+            ! flat single domain (wape): grid is the tensor product of mesh%x and mesh%z
+            do jj = 1, nz
+                x_temp(:,jj) = mesh%x(1:nx:nbout)
+                z_temp(:,jj) = mesh%z(jj)
+            enddo
+        endif
 
 
         if (flow2D%ext) then

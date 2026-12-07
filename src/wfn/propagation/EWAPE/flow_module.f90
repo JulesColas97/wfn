@@ -383,98 +383,86 @@ contains
         real(wp), intent(in) :: f
         integer :: ii, kk
         
-        real(wp), allocatable :: u_temp(:,:), c_temp(:,:)
+        real(wp), allocatable :: u_temp(:,:), c_temp(:,:)   ! external flow only
         real(wp) :: alpha_air, eta_air=0.0, alpha_water, eta_water=0.0
-        real(wp), allocatable :: eta(:,:)
+        real(wp), allocatable :: c_col(:), eta_col(:)
+        logical,  allocatable :: water(:)
 
-        allocate(c_temp(mesh%nx, mesh%nz))
-        allocate(u_temp(mesh%nx, mesh%nz))
         allocate(flow2D%epsilon_eff(mesh%nz, mesh%nx))
-        allocate(eta(mesh%nx, mesh%nz))
-        eta = 0.0_wp
-        
-        ! -----------------------------------------------------------------
-        if (cfg%external_flow) then 
+        allocate(c_col(mesh%nz), eta_col(mesh%nz), water(mesh%nz))
+        eta_col = 0.0_wp
 
+        ! -----------------------------------------------------------------
+        if (cfg%external_flow) then
+
+            allocate(c_temp(mesh%nx, mesh%nz))
+            allocate(u_temp(mesh%nx, mesh%nz))
             call interp_to_plane(flow2D%u, mesh%x_coarse, mesh%z_coarse, &
                         mesh%x, mesh%z, 0.0_wp, u_temp)
-            call interp_to_plane(flow2D%c, mesh%x_coarse, mesh%z_coarse, & 
+            call interp_to_plane(flow2D%c, mesh%x_coarse, mesh%z_coarse, &
                         mesh%x, mesh%z, 0.0_wp, c_temp)
 
-            ! where (mesh%water_fine) u_temp = 0.0
-            where (mesh%water_fine)
-                u_temp = 0.0_wp
-                c_temp = cfg%c_water
-            elsewhere 
-                c_temp = cfg%c_air
-            end where
-
             do ii=1,mesh%nx
+                water = mesh%z <= mesh%xi(ii)
+                where (water)
+                    u_temp(ii,:) = 0.0_wp
+                    c_temp(ii,:) = cfg%c_water
+                elsewhere
+                    c_temp(ii,:) = cfg%c_air
+                end where
+
                 do kk =1, mesh%nz
                 flow2D%epsilon_eff(kk,ii) = (cfg%c_ref/(c_temp(ii,kk) + u_temp(ii,kk)))**2 - 1
                 enddo
             enddo
-        else 
-            ! constant c 
+            deallocate(u_temp)
+            deallocate(c_temp)
+        else
+            ! absorption coefficients (constant in each medium)
             ! -----------------------------------------------------------------
-            where (mesh%water_fine)
-                c_temp = cfg%c_water
-            elsewhere 
-                c_temp = cfg%c_air
-            end where 
-
-            ! compute u profile  /
-            ! -----------------------------------------------------------------
-            if (cfg%power) then 
-                do kk=1, mesh%nx
-                do ii=mesh%js(kk)+1, mesh%nz 
-                c_temp(kk, ii) = c_temp(kk, ii) + cfg%u_ref*((mesh%z(ii)-mesh%xi(kk))/cfg%z_ref)**cfg%alpha
-                enddo
-                enddo
-
-            elseif (cfg%logarithmic) then
-                do kk=1, mesh%nx
-                do ii=mesh%js(kk)+1, mesh%nz 
-                c_temp(kk, ii) = c_temp(kk, ii) + cfg%u_ref/kappa * log(mesh%z(ii)/cfg%z_roughness)
-                enddo
-                enddo
-            elseif (cfg%uniform) then 
-                do kk=1,mesh%nx
-                c_temp(kk,mesh%js(kk)+1:mesh%nz) = c_temp(kk, mesh%js(kk)+1:mesh%nz) +cfg%u_ref
-                enddo
-            endif
-
-            ! compute absorption profile 
-            ! -----------------------------------------------------------------
-            if (cfg%abs_air) then 
+            if (cfg%abs_air) then
                 alpha_air = atm_abs_air(cfg%T0, cfg%p0, cfg%rh, f)
                 eta_air = alpha_air / (20 * log10(exp(1.0_wp)) * 2* pi * f /cfg%c_air)
                 print*, "alpha_air, eta_air = ", alpha_air, eta_air
-            endif 
+            endif
 
-            if (cfg%abs_water) then 
+            if (cfg%abs_water) then
                 alpha_water = atm_abs_water( f)
                 eta_water = alpha_water / (20 * log10(exp(1.0_wp)) * 2* pi * f /cfg%c_water)
                 print*, "alpha_water, eta_water = ", alpha_water, eta_water
-            endif 
+            endif
 
-            where (mesh%water_fine) 
-                eta = eta_water
-            elsewhere
-                eta = eta_air
-            end where
-
-            ! compute epsilon_eff 
+            ! one range column at a time: no (nx, nz) temporary
             ! -----------------------------------------------------------------
             do ii=1,mesh%nx
+                water = mesh%z <= mesh%xi(ii)
+                where (water)
+                    c_col = cfg%c_water
+                    eta_col = eta_water
+                elsewhere
+                    c_col = cfg%c_air
+                    eta_col = eta_air
+                end where
+
+                ! wind profile above the interface
+                if (cfg%power) then
+                    do kk=mesh%js(ii)+1, mesh%nz
+                    c_col(kk) = c_col(kk) + cfg%u_ref*((mesh%z(kk)-mesh%xi(ii))/cfg%z_ref)**cfg%alpha
+                    enddo
+                elseif (cfg%logarithmic) then
+                    do kk=mesh%js(ii)+1, mesh%nz
+                    c_col(kk) = c_col(kk) + cfg%u_ref/kappa * log(mesh%z(kk)/cfg%z_roughness)
+                    enddo
+                elseif (cfg%uniform) then
+                    c_col(mesh%js(ii)+1:mesh%nz) = c_col(mesh%js(ii)+1:mesh%nz) + cfg%u_ref
+                endif
+
                 do kk =1, mesh%nz
-                flow2D%epsilon_eff(kk,ii) = (cfg%c_ref/c_temp(ii,kk)*(1 + cmplx(0,eta(ii,kk))))**2 - 1
+                flow2D%epsilon_eff(kk,ii) = (cfg%c_ref/c_col(kk)*(1 + cmplx(0,eta_col(kk))))**2 - 1
                 enddo
             enddo
-
         endif
-        deallocate(u_temp)
-        deallocate(c_temp)
+        deallocate(c_col, eta_col, water)
     end subroutine 
 
 

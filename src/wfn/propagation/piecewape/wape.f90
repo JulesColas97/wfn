@@ -108,8 +108,8 @@ contains
         !       exp(-(1./3.)*(freq%k0*(z_a-source_height))**2)
         sol%phi_m1 = 0.
         sol%phi_p1 = sol%phi(1,:)
-        sol%p_over_p0(1,:) = max(abs(sqrt(mesh%x_grid(1,:)**2+(mesh%z_grid(1,:)-mesh%source_height_abs)**2)*sol%phi(1,:) &
-            /sqrt(max(mesh%x_grid(1,:),1e-12))*exp(eye*freq%k0*mesh%x_grid(1,:))), 1e-10)
+        sol%p_over_p0(1,:) = max(abs(sqrt(mesh%x(1)**2+(mesh%z-mesh%source_height_abs)**2)*sol%phi(1,:) &
+            /sqrt(max(mesh%x(1),1e-12))*exp(eye*freq%k0*mesh%x(1))), 1e-10)
 
 
         !totally reflective ground hard code
@@ -221,14 +221,14 @@ contains
 
         if ((pe_model == 2) .or. (pe_model == 4)) then 
             do ii=1,mesh%nz
-            sol%p_over_p0(1,ii) = max(abs(sqrt(mesh%x_grid(kk,ii)**2+(mesh%z_grid(kk,ii)-source_height)**2)*sol%phi(1,ii) &
-                /sqrt(mesh%x_grid(kk,ii))), 1e-10)
+            sol%p_over_p0(1,ii) = max(abs(sqrt(mesh%x(kk)**2+(mesh%z(ii)-source_height)**2)*sol%phi(1,ii) &
+                /sqrt(mesh%x(kk))), 1e-10)
             enddo
         else
 
             if (kk>2) then 
                 do ii=1,mesh%nz
-                sol%p_over_p0(1,ii) =  sqrt((mesh%x_grid(kk-1,ii)**2 +(mesh%z_grid(kk-1,ii)-source_height)**2))/sqrt(mesh%x_grid(kk-1,ii)) * &
+                sol%p_over_p0(1,ii) =  sqrt((mesh%x(kk-1)**2 +(mesh%z(ii)-source_height)**2))/sqrt(mesh%x(kk-1)) * &
                     abs((1 - flow2D%m(index,ii))*sol%phi(1,ii) + &
                     (eye*flow2D%m(index,ii)/(2*freq%k0*mesh%dx))*(sol%phi_p1(ii)-sol%phi_m1(ii)))
                 enddo
@@ -259,8 +259,6 @@ contains
         deallocate(sol%phi)
         deallocate(sol%phi_p1)
         deallocate(sol%phi_m1)
-        deallocate(mesh%x_grid)
-        deallocate(mesh%z_grid)
 
         deallocate(m%a_vect)
         deallocate(m%b_vect)
