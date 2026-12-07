@@ -13,6 +13,8 @@ Neovim quickfix list (from :make, LSP, grep, etc.) in the format
 You can also read the output and error files as err.err and out.out in the folder
 corresponding to he quickfix list folder.
 
+# General command 
+
 Do not edit files or run commands. I only want explanations of where
 the error comes from and how to fix it.
 
