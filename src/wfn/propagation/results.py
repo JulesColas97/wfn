@@ -132,7 +132,9 @@ def assemble_polar(cfg: PropagationConfig, isource: int = 0, **params) -> xr.Dat
     surface = np.full((r.size, tau.size), np.nan)
     for ih, height in enumerate(heights):
         for it, t in enumerate(tau):
-            res = read_wape(wape_filename(case_dir(cfg, isource, height, params), w.case_name, t), side)
+            fname = wape_filename(case_dir(cfg, isource, height, params), w.case_name, t)
+            print(f"reading: {fname}")
+            res = read_wape(fname, side)
             if field is None:
                 field = res.attrs["field"]
             elif res.attrs["field"] != field:

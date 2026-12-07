@@ -40,6 +40,17 @@ def get_section(path_or_dict: str | Path | dict, section: str, required: bool = 
     return data[section] or {}
 
 
+def deep_merge(base: dict, over: dict) -> dict:
+    """``over`` on top of ``base``: dicts are merged key by key, other values (lists too) are replaced."""
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
 def structure(data: dict, cls: type[T]) -> T:
     """Convert a plain dictionary into the dataclass ``cls`` (unknown keys raise an error)."""
     return converter.structure(data, cls)

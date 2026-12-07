@@ -1,6 +1,7 @@
 """Content of the ``propagation`` section of the input file."""
 from __future__ import annotations
 
+import copy
 import dataclasses
 import itertools
 import os
@@ -10,7 +11,7 @@ from typing import ClassVar, Optional
 
 import numpy as np
 
-from ..config import get_section, load_yaml, structure
+from ..config import deep_merge, get_section, load_yaml, structure
 from .launcher import LauncherConfig, LocalLauncher
 
 
@@ -278,6 +279,7 @@ class PropagationConfig:
 
     @classmethod
     def from_dict(cls, data: dict, base_dir: str | Path | None = None) -> "PropagationConfig":
+        raw = copy.deepcopy(data)  # kept for ``overwrite``
         data = dict(data)
         wape = data.pop("wape", None) or {}
         sweep = data.pop("sweep", None)  # checked once ``wape`` is built (cattrs would wrap the error)
@@ -291,7 +293,20 @@ class PropagationConfig:
         cfg.check_sweep()
         if base_dir is not None:
             cfg.base_dir = str(base_dir)
+        cfg._data = raw
         return cfg
+
+    def overwrite(self, path: str | Path) -> "PropagationConfig":
+        """Put the ``propagation`` section of ``path`` on top of this config (in place, returns self).
+
+        Nested dicts (``wape``, ``domain``, ``launcher``, ``sweep``) are merged key by key, other
+        values (lists too) are replaced. Relative paths stay relative to the first input file.
+        Can be chained: ``PropagationConfig.from_yaml("common.yaml").overwrite("case.yaml")``.
+        """
+        over = get_section(load_yaml(path), "propagation")
+        new = PropagationConfig.from_dict(deep_merge(self._data, over), base_dir=self.base_dir)
+        self.__dict__.update(new.__dict__)
+        return self
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "PropagationConfig":
