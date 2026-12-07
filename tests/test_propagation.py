@@ -79,6 +79,32 @@ def test_config_from_yaml(tmp_path):
     assert cfg.wape.pml_param == 5e4
 
 
+def test_config_overwrite(tmp_path):
+    (tmp_path / "common.yaml").write_text(
+        "propagation:\n  backend: ewape\n  work_dir: runs\n  source_heights: [50, 90]\n"
+        "  domain: {xmin: 0, xmax: 300, ymin: 0, ymax: 200, zmax: 30}\n"
+        "  wape: {H: 40, cp_sb: 1700, sinus: false}\n"
+    )
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "case.yaml").write_text(
+        "propagation:\n  work_dir: runs/case\n  source_heights: [70]\n  domain: {zmax: 60}\n"
+        "  sweep: {phi_wave: [0, 1]}\n  wape: {sinus: true, A_wave: 1.5}\n"
+    )
+    (tmp_path / "rock.yaml").write_text("propagation:\n  wape: {cp_sb: 3000}\n")
+    cfg = PropagationConfig.from_yaml(tmp_path / "common.yaml").overwrite(tmp_path / "sub" / "case.yaml")
+    assert cfg.work_path == tmp_path / "runs" / "case"  # relative to the first file
+    assert cfg.heights() == [70]  # lists are replaced
+    assert (cfg.domain.xmax, cfg.domain.zmax) == (300, 60)  # dicts are merged
+    assert (cfg.wape.H, cfg.wape.cp_sb, cfg.wape.sinus, cfg.wape.A_wave) == (40, 1700, True, 1.5)
+    assert cfg.wape_keys == {"H", "cp_sb", "sinus", "A_wave"}
+    assert cfg.sweep_cases() == [{"phi_wave": 0}, {"phi_wave": 1}]
+    cfg.overwrite(tmp_path / "rock.yaml")  # chained: previous overwrite kept
+    assert (cfg.wape.cp_sb, cfg.wape.A_wave, cfg.heights()) == (3000, 1.5, [70])
+    (tmp_path / "bad.yaml").write_text("propagation:\n  wape: {not_a_key: 1}\n")
+    with pytest.raises(Exception):
+        cfg.overwrite(tmp_path / "bad.yaml")
+
+
 def test_config_unknown_key():
     with pytest.raises(Exception):
         PropagationConfig.from_dict({"wape": {"not_a_key": 1}})
