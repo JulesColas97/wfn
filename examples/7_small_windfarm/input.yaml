@@ -1,0 +1,71 @@
+# Small wind farm: two NREL 5MW turbines 5D apart (D = 126 m), WAPE runs on MareNostrum 5.
+# Each module reads only its own section:
+#   receivers   -> wfn.receivers.ReceiversConfig
+#   flow        -> wfn.flow.Flow.from_dict
+#   source      -> wfn.source.SourceConfig
+#   propagation -> wfn.propagation.PropagationConfig (launcher: wfn.propagation.launcher)
+
+receivers:
+  type: cartesian
+  x: {min: -1000, max: 1600, n: 131}      # 20 m step, covers both turbines
+  y: {min: -1000, max: 1000, n: 101}
+  z: [2]
+
+flow:
+  type: uniform
+  u: 10.0
+  epsilon: 0.01
+  shear_alpha: 0.2
+  z_ref: 90
+
+source:
+  turbine: NREL_5MW
+  airfoil_database: ./data/NREL5MW_14seg.nc
+  frequencies: [50, 100, 200, 400, 800]
+  positions: [[0, 0, 90], [630, 0, 90]]   # hub positions (x, y, z)
+  atmosphere:
+    T_ref: 283.15
+    rho0: 1.225
+  n_jobs: 4
+  output: results/nrel                    # results/nrel_<i>.nc
+
+propagation:
+  backend: piecewape
+  # compiled on the cluster, or leave it out and set WFN_WAPE
+  # executable: ../../src/wfn/propagation/piecewape/2D_WAPE
+  executable: ../../../mare/code/piecewape/2D_WAPE
+  work_dir: ../../../mare/simu/test/farm/wape                  # t<i>/<int(height)>/input_t<j>.nml + sims.txt, run.sh
+  positions: [[0, 0], [630, 0]]           # same turbines as source.positions
+  rotor: {hub_height: 90, diameter: 126, n: 5}   # 7 source heights: 36, 54, ..., 144
+  # tau: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170,
+  #       180, 190, 200, 210, 220, 230, 240, 250, 260, 270, 280, 290, 300, 310, 320, 330, 340, 350]
+  frequencies: [50, 100, 200, 400, 800]   # same as source.frequencies
+  domain: {xmin: -1000, xmax: 1630, ymin: -1000, ymax: 1000, zmax: 300}
+  output: results/deltaL                  # results/deltaL_<i>.nc
+
+  # 2 turbines x 7 heights = 14 cases, 36 angles each.
+  # ncore: 72 = total number of tasks -> tau split in 72 // 14 = 5 chunks (7 or 8 angles)
+  # -> 14 x 5 = 70 tasks in one Slurm job (sims.txt + run.sh, --ntasks=70).
+  # A larger ncore only makes --ntasks larger (the job then spans several nodes).
+  launcher:
+    type: slurm_mare
+    ncore: 90
+    account: upm101
+    qos: gp_resa
+    job_name: farm2
+    time: "04:00:00"
+
+  wape:                                   # Fortran namelist parameters
+    case_name: c0
+    pe_model: 0
+    dx_frac: 10
+    taumin: 0
+    taumax: 360
+    nb_tau: 36
+    impedance_sigmae: 50e3
+    impedance_alphae: 100
+    dx_out: 2
+    receiver_heights: [2]
+    side: false
+    fname_flow: "./../../../mare/simu/test/farm/data/flow.h5"
+    external_flow: true
