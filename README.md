@@ -1,4 +1,4 @@
-# wfn — wind farm noise
+# wfn - wind farm noise
 
 `wfn` predicts wind turbine and wind farm noise. It combines an aeroacoustic source
 model of the blades (Amiet trailing-edge and turbulent-inflow noise) with sound propagation
