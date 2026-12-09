@@ -1,7 +1,10 @@
 # wfn — wind farm noise
 
-Rewrite of `old_project/` (package `prepost`) as independent modules that share
-one input file format and `xarray` data structures.
+`wfn` predicts wind turbine and wind farm noise. It combines an aeroacoustic source
+model of the blades (Amiet trailing-edge and turbulent-inflow noise) with sound propagation
+computed by a wide-angle parabolic equation (WAPE), onshore or offshore (air-water). Every
+module reads its own section of a single YAML file and returns `xarray` datasets. 
+
 
 ```
 src/wfn/
@@ -19,6 +22,7 @@ src/wfn/
     model.py       WindTurbineNoise: orchestrates and returns an xr.Dataset
   propagation/     WAPE (next step)
 ```
+
 
 ## Install
 
@@ -64,6 +68,57 @@ See `examples/source_nrel/`.
 - `x_seg, y_seg, z_seg, U_inf, U_rel, AoA, epsilon` on `(beta, blade, seg)`.
   The coupling with propagation interpolates ΔL at `z_seg`.
 
+
+
+## Propagation module
+
+`wfn.propagation` drives an external Fortran wide-angle parabolic equation (WAPE) code and returns
+the relative level ΔL (dB, relative to free field) around each source. Two backends are chosen
+with `propagation.backend`:
+
+- **`piecewape`** (default, onshore): 2D WAPE over ground with an impedance model
+  (rigid or porous ground), optional topography (Gaussian hill or external terrain file)
+  and a mean flow.
+- **`ewape`** (offshore, air-water): coupled propagation in air and water, with a water depth
+  `H`, a fluid or elastic seabed, a moving sea surface (sinusoidal or external wave file) and
+  atmospheric / water absorption. `EWAPE_v2` adds a vertical grid refined around the sea surface.
+
+The workflow is:
+
+```python
+from wfn.propagation import PropagationConfig, prepare_cases, run_cases, DeltaL
+
+cfg = PropagationConfig.from_yaml("input.yaml")
+prepare_cases(cfg)                              # input.nml + run.sh in <work_dir>/t<i>/<height>/
+run_cases(cfg)                                  # launcher.type: local or slurm_mare
+dl = DeltaL.from_cases(cfg, isource=0)          # deltaL(r, tau, z, freq, source_height)
+dl.save(cfg.output_file(0))
+plane = dl.loop_angle().to_grid(grid)           # onto any receiver grid (wfn.receivers)
+```
+
+The `wape:` sub-section holds the Fortran namelist keys as is; a key of the other backend raises
+an error. The executable comes from `propagation.executable` or the `WFN_WAPE` variable.
+`wfn.spl.combine(src_ds, deltaL)` then applies ΔL to the source PSDs, interpolated at each
+blade segment height.
+
+
+## Examples
+
+Each folder in `examples/` has an `input.yaml` and numbered scripts to run in order:
+
+| Folder | Content |
+|---|---|
+| `0_airfoil_nrel` | build the NREL 5MW boundary-layer database with XFoil, plot and explore it |
+| `1_source_nrel` | source model (TEN + TIN) on a single receiver and on a plane |
+| `2_airfoil_from_data` | turbine and airfoil database from geometry / `.dat` files, top and side planes |
+| `3_propagation_simple` | onshore ΔL with `piecewape` (top and side planes) |
+| `4_propagation_underwater` | air-water ΔL with `ewape` and a wavy sea surface |
+| `5_source_propagation` | full chain: source + `piecewape` + coupling (`wfn.spl`) |
+| `6_source_propa_underwater` | full chain offshore with `ewape`, SPL in air and water |
+| `7_small_windfarm` | several turbines in a computed flow field, farm SPL map |
+
+
+
 ## Old airfoil databases
 
 ```bash
@@ -74,6 +129,10 @@ To build a database with XFoil and inspect it, see `examples/airfoil_nrel/`:
 `0_create_bl_data.py` builds it, `1_plot_bl.py` makes static plots and the comparison with the
 NREL polars, and `2_explore_bl.py` opens the interactive Dash explorer
 (`pip install -e ".[explore]"`). The plotting helpers are in `wfn.source.explore`.
+
+
+
+
 
 ## Differences with the old code
 
