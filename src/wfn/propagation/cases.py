@@ -29,7 +29,7 @@ import os
 
 import numpy as np
 
-from .config import PropagationConfig, WapeInputs, format_value
+from .config import FILE_KEYS, PropagationConfig, WapeInputs, sweep_label
 from .launcher import EXE_NAME
 from .namelist import write_namelist
 
@@ -39,20 +39,20 @@ def case_dir(cfg: PropagationConfig, isource: int, height: float, params: dict |
     """Run folder of one (source, sweep values ``params``, height) case."""
     path = cfg.work_path / f"t{isource}"
     for key, value in (params or {}).items():
-        path = path / f"{key}_{format_value(value)}"
+        path = path / f"{key}_{sweep_label(key, value)}"
     return path / f"{int(height)}"
 
 
 
-FILE_KEYS = ("fname_flow", "fname_terrain", "fname_wave")
-
-
 def file_inputs(cfg: PropagationConfig, isource: int, height: float, params: dict | None = None) -> dict:
-    """File paths of ``wape`` given relative to the input file, rewritten relative to the case folder."""
+    """File paths of ``wape`` given relative to the input file, rewritten relative to the case folder.
+
+    A file key in ``sweep`` (e.g. ``fname_wave``, one run per wave file) takes its value from ``params``.
+    """
     folder = case_dir(cfg, isource, height, params)
     out = {}
     for key in FILE_KEYS:
-        value = getattr(cfg.wape, key, None)
+        value = (params or {}).get(key, getattr(cfg.wape, key, None))
         if value is None:
             continue
         path = cfg.path(value)          # relative to input.yaml (absolute paths stay as they are)
@@ -87,11 +87,12 @@ def case_inputs(cfg: PropagationConfig, isource: int, height: float, params: dic
     The resolved angles are written as an explicit ``tau`` list and ``taumin/taumax/nb_tau`` are
     cleared: the Fortran codes give priority to them, and would otherwise ignore the list.
     """
+    files = file_inputs(cfg, isource, height, params)      # swept file keys included
     return dataclasses.replace(
         cfg.wape,
-        **(params or {}),
+        **{k: v for k, v in (params or {}).items() if k not in files},
         **local_domain(cfg, isource),
-        **file_inputs(cfg, isource, height, params),
+        **files,
         source_height=height,
         tau=list(tau) if tau is not None else cfg.angles(),
         taumin=None,

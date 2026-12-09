@@ -141,6 +141,12 @@ class EwapeInputs(WapeInputs, backend="ewape"):
     d_pml_bot: float = 2.0
     c_ref: float = 850.0
     dz_frac: float = 20.0
+    # EWAPE_v2 only (z grid refined around the sea surface): dz_frac_surf <= dz_frac -> uniform grid.
+    # Leave them unset for EWAPE v1 (the keys are only written when given in the input file).
+    dz_frac_surf: float = 0.0
+    surf_band: float = 1.0  # m, refined band below min(xi) (and above max(xi) if surf_band_top < 0)
+    surf_band_top: float = -1.0  # m, refined band above max(xi); set it up to the source height
+    stretch: float = 1.05  # max ratio between neighbouring cells outside the band
     n_pade: int = 10
     n_pade_start: int = 10
     theta_pade: float = float(np.pi / 8)
@@ -374,13 +380,23 @@ class PropagationConfig:
         if set(params) != set(sweep):
             raise ValueError(f"expected one value for each sweep key {list(sweep)}, got {list(params)}")
         for key, value in params.items():
-            if not any(np.isclose(value, v) for v in sweep[key]):
+            if not any(value == v if isinstance(v, str) else np.isclose(value, v) for v in sweep[key]):
                 raise ValueError(f"{key}={value} is not in the sweep values {sweep[key]}")
 
     def output_file(self, isource: int, params: dict | None = None) -> Path:
         out = self.output or "deltaL"
-        suffix = "".join(f"_{k}_{format_value(v)}" for k, v in (params or {}).items())
+        suffix = "".join(f"_{k}_{sweep_label(k, v)}" for k, v in (params or {}).items())
         return self.path(f"{out}_{isource}{suffix}.nc")
+
+
+# ``wape`` keys holding a file path (relative to the input file; rewritten relative to each case folder)
+FILE_KEYS = ("fname_flow", "fname_terrain", "fname_wave")
+
+
+def sweep_label(key: str, v) -> str:
+    """Value of a ``sweep`` key as written in folder and file names: the file stem for a file key
+    (``3_phases/data/wave_fc8_t3.h5 -> "wave_fc8_t3"``), else :func:`format_value`."""
+    return Path(v).stem if key in FILE_KEYS else format_value(v)
 
 
 def format_value(v) -> str:
